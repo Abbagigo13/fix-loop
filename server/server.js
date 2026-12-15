@@ -1,0 +1,271 @@
+import express from "express";
+import cors from "cors";
+import { rateLimit } from "express-rate-limit";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { readFile, readdir } from "node:fs/promises";
+import { runFixLoop } from "../src/engine.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const projectRoot = path.resolve(__dirname, "..");
+const runsDir = path.join(projectRoot, "runs");
+const PORT = 8787;
+
+const app = express();
+app.disable("x-powered-by");
+app.use(cors({ origin: "http://localhost:5173" }));
+app.use(express.json({ limit: "16kb" }));
+app.use(
+  rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+  })
+);
+
+const runLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const runs = new Map();
+let activeRun = null;
+
+function isValidRunId(id) {
+  return typeof id === "string" && /^[0-9A-Za-z._-]+$/.test(id);
+}
+
+async function readRunRecord(id) {
+  if (!isValidRunId(id)) return null;
+  try {
+    const raw = await readFile(path.join(runsDir, `${id}.json`), "utf8");
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function listRuns() {
+  let files;
+  try {
+    files = await readdir(runsDir);
+  } catch {
+    return [];
+  }
+
+  const list = [];
+  for (const file of files) {
+    if (!file.endsWith(".json")) continue;
+    const id = file.slice(0, -5);
+    if (!isValidRunId(id)) continue;
+    try {
+      const record = JSON.parse(await readFile(path.join(runsDir, file), "utf8"));
+      const attempts =
+        record.attemptsUsed ??
+        (Array.isArray(record.attempts)
+          ? record.attempts.filter((attempt) => attempt.countedAsContractAttempt !== false).length
+          : 0);
+      const time =
+        record.totalTimeSeconds ??
+        (Array.isArray(record.attempts)
+          ? Number(
+              record.attempts
+                .reduce((sum, attempt) => sum + (attempt.timeTakenSeconds || 0), 0)
+                .toFixed(2)
+            )
+          : 0);
+      list.push({
+        id: record.runId || id,
+        spec: record.spec ?? "",
+        result: record.result ?? record.status ?? "unknown",
+        attempts,
+        time,
+      });
+    } catch {}
+  }
+
+  list.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+  return list;
+}
+
+function writeSse(res, event) {
+  res.write(`event: ${event.type}\n`);
+  res.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+app.post("/api/runs", runLimiter, async (req, res) => {
+  const body = req.body ?? {};
+  const spec = body.spec;
+
+  if (typeof spec !== "string" || spec.trim().length === 0) {
+    return res.status(400).json({ error: "spec must be a non-empty string." });
+  }
+  if (spec.length > 1500) {
+    return res.status(400).json({ error: "spec must be at most 1500 characters." });
+  }
+  if (activeRun) {
+    return res.status(409).json({ error: "A run is already in progress.", id: activeRun.id });
+  }
+
+  const cleanSpec = spec.trim();
+  const run = {
+    id: null,
+    spec: cleanSpec,
+    events: [],
+    subscribers: new Set(),
+    done: false,
+    result: null,
+  };
+
+  let resolveStarted;
+  const started = new Promise((resolve) => {
+    resolveStarted = resolve;
+  });
+
+  const onEvent = (event) => {
+    if (event.type === "run_started") {
+      run.id = event.runId;
+      runs.set(event.runId, run);
+      resolveStarted(event.runId);
+    }
+
+    run.events.push(event);
+
+    for (const subscriber of run.subscribers) {
+      writeSse(subscriber, event);
+    }
+
+    if (event.type === "run_finished") {
+      run.done = true;
+      run.result = event;
+      for (const subscriber of run.subscribers) {
+        subscriber.end();
+      }
+      run.subscribers.clear();
+    }
+  };
+
+  activeRun = run;
+
+  const enginePromise = runFixLoop(cleanSpec, onEvent)
+    .then((result) => {
+      run.done = true;
+      run.result = result;
+      for (const subscriber of run.subscribers) {
+        subscriber.end();
+      }
+      run.subscribers.clear();
+      return result;
+    })
+    .catch((error) => {
+      run.done = true;
+      run.error = error.message;
+      for (const subscriber of run.subscribers) {
+        subscriber.end();
+      }
+      run.subscribers.clear();
+      throw error;
+    })
+    .finally(() => {
+      if (activeRun === run) {
+        activeRun = null;
+      }
+    });
+
+  enginePromise.catch(() => {});
+
+  try {
+    const id = await new Promise((resolve, reject) => {
+      started.then(resolve);
+      enginePromise.then(
+        () => reject(new Error("Run ended before it started.")),
+        (error) => reject(error)
+      );
+    });
+    res.status(201).json({ id });
+  } catch (error) {
+    if (!res.headersSent) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+});
+
+app.get("/api/runs/:id/events", async (req, res) => {
+  const { id } = req.params;
+  if (!isValidRunId(id)) {
+    return res.status(400).json({ error: "Invalid run id." });
+  }
+
+  const run = runs.get(id);
+  if (run) {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+    for (const event of run.events) {
+      writeSse(res, event);
+    }
+
+    if (run.done) {
+      res.end();
+      return;
+    }
+
+    run.subscribers.add(res);
+    const heartbeat = setInterval(() => {
+      res.write(": ping\n\n");
+    }, 15000);
+
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      run.subscribers.delete(res);
+    });
+    return;
+  }
+
+  const record = await readRunRecord(id);
+  if (!record) {
+    return res.status(404).json({ error: "Run not found." });
+  }
+
+  const events = Array.isArray(record.events) ? record.events : [];
+  if (events.length === 0) {
+    return res.status(404).json({ error: "No events available for this run." });
+  }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+  for (const event of events) {
+    writeSse(res, event);
+  }
+  res.end();
+});
+
+app.get("/api/runs/:id", async (req, res) => {
+  const { id } = req.params;
+  if (!isValidRunId(id)) {
+    return res.status(400).json({ error: "Invalid run id." });
+  }
+
+  const record = await readRunRecord(id);
+  if (!record) {
+    return res.status(404).json({ error: "Run not found." });
+  }
+  res.json(record);
+});
+
+app.get("/api/runs", async (req, res) => {
+  const list = await listRuns();
+  res.json(list);
+});
+
+app.listen(PORT, () => {
+  console.log(`fixloop server listening on http://localhost:${PORT}`);
+});
