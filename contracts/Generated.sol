@@ -2,36 +2,81 @@
 pragma solidity ^0.8.28;
 
 contract Generated {
-    address public immutable buyer;
-    address public immutable seller;
-    uint256 public balance;
-    bool public released;
+    address public owner;
+    address public beneficiary;
+    uint256 public cliff;
+    uint256 public duration;
+    uint256 public start;
+    uint256 public totalDeposited;
+    uint256 public claimed;
+    bool public revoked;
+    uint256 public revokedVested;
+    uint256 public lastClaim;
 
-    constructor(address _seller) {
-        require(_seller != address(0), "Invalid seller");
-        buyer = msg.sender;
-        seller = _seller;
+    constructor(address _beneficiary, uint256 _cliff, uint256 _duration) {
+        owner = msg.sender;
+        beneficiary = _beneficiary;
+        cliff = _cliff;
+        duration = _duration;
     }
 
-    function deposit() external payable {
-        require(msg.sender == buyer, "Only buyer");
-        require(msg.value > 0, "No value");
-        balance += msg.value;
+    modifier onlyOwner() {
+        require(msg.sender == owner, "not owner");
+        _;
     }
 
-    function release() external {
-        require(msg.sender == buyer, "Only buyer");
-        require(balance > 0, "No funds");
-        released = true;
+    modifier onlyBeneficiary() {
+        require(msg.sender == beneficiary, "not beneficiary");
+        _;
     }
 
-    function withdraw() external {
-        require(msg.sender == seller, "Only seller");
-        require(released, "Not released");
-        uint256 amount = balance;
-        require(amount > 0, "Nothing to withdraw");
-        balance = 0;
-        (bool ok, ) = payable(seller).call{value: amount}("");
-        require(ok, "Transfer failed");
+    function deposit() external payable onlyOwner {
+        require(totalDeposited == 0, "already deposited");
+        require(msg.value > 0, "no value");
+        require(duration > cliff, "bad schedule");
+        start = block.timestamp;
+        totalDeposited = msg.value;
+    }
+
+    function vestedAmount() public view returns (uint256) {
+        if (totalDeposited == 0) {
+            return 0;
+        }
+        if (revoked) {
+            return revokedVested;
+        }
+        if (block.timestamp < start + cliff) {
+            return 0;
+        }
+        uint256 elapsed = block.timestamp - start;
+        if (elapsed >= duration) {
+            return totalDeposited;
+        }
+        return (totalDeposited * elapsed) / duration;
+    }
+
+    function claim() external onlyBeneficiary {
+        require(totalDeposited > 0, "no deposit");
+        require(block.timestamp >= lastClaim + 60, "too soon after last claim");
+        uint256 vested = vestedAmount();
+        uint256 claimable = vested - claimed;
+        require(claimable > 0, "nothing to claim");
+        claimed = vested;
+        lastClaim = block.timestamp;
+        (bool ok, ) = payable(beneficiary).call{value: claimable}("");
+        require(ok, "transfer failed");
+    }
+
+    function revoke() external onlyOwner {
+        require(!revoked, "already revoked");
+        require(totalDeposited > 0, "no deposit");
+        uint256 vested = vestedAmount();
+        revoked = true;
+        revokedVested = vested;
+        uint256 unvested = totalDeposited - vested;
+        if (unvested > 0) {
+            (bool ok, ) = payable(owner).call{value: unvested}("");
+            require(ok, "transfer failed");
+        }
     }
 }

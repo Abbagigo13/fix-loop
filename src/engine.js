@@ -11,28 +11,16 @@ const API_URL = "https://api.fireworks.ai/inference/v1/chat/completions";
 const FALLBACK_MODEL = "nexus";
 const MAX_ATTEMPTS = 6;
 const MAX_REGENERATIONS = 2;
+const MAX_BREAKER_ROUNDS = 3;
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const testPath = path.join(projectRoot, "test", "Generated.test.js");
+const breakerTestPath = path.join(projectRoot, "test", "Breaker.test.js");
 const contractPath = path.join(projectRoot, "contracts", "Generated.sol");
 const runsDir = path.join(projectRoot, "runs");
 const hardhatCli = path.join(projectRoot, "node_modules", "hardhat", "dist", "src", "cli.js");
 
-const testSystemPrompt = `You are an expert Solidity and Hardhat test engineer.
-Return ONLY the complete contents of a Hardhat Mocha/Chai test file. Do not include prose or markdown fences.
-
-Environment:
-- Hardhat 3 project with ESM ("type": "module")
-- ethers v6
-- Mocha + Chai
-- The test file will be saved at test/Generated.test.js
-- The contract will be saved at contracts/Generated.sol and MUST be named Generated
-
-Use exactly these imports:
-import { expect } from "chai";
-import { network } from "hardhat";
-
-Verified Hardhat 3 guide (follow exactly):
+const hardhat3Guide = `Verified Hardhat 3 guide (follow exactly):
 - Get ethers and the time helpers from the same network connection:
   const { ethers, networkHelpers } = await network.getOrCreate();
   network.connect() also works in Hardhat 3.25.0 but is deprecated; prefer getOrCreate() or create().
@@ -48,6 +36,8 @@ Verified Hardhat 3 guide (follow exactly):
 - To test a revert strictly before a cliff/deadline, leave a safe margin (for example increase(cliff - 10)), never cliff - 1, because the claim transaction itself mines a later block.
 - Do not assert exact equality for time-dependent vested amounts computed from increase() values. Transaction timestamps add a few seconds, so assert ranges/inequalities or a small tolerance instead.
 - For linear vesting, prefer robust checks: vested is 0 before the cliff, vested is greater than 0 and less than total after the cliff, vested increases as time passes, and vested equals total after the full duration plus a margin.
+- Never assert exact equality between values observed in different blocks when they depend on block.timestamp (for example vestedBeforeRevoke vs vestedAfterRevoke or claimed). Each transaction mines a new block and accrues more vesting. Use inequalities or a small tolerance.
+- For revocation freeze tests, assert that vested after revoke is at least vested before revoke and that it stays constant after advancing time further. Do not require it to equal the exact pre-revoke snapshot.
 - NEVER use network.provider.send("evm_increaseTime", ...), network.provider.send("evm_mine"),
   or any network.provider access. In Hardhat 3, network is the network manager, not an ethers provider.
 - Check balances with await ethers.provider.getBalance(address).
@@ -60,7 +50,23 @@ Verified Hardhat 3 guide (follow exactly):
       reverted = true;
     }
     expect(reverted).to.equal(true);
-  }
+  }`;
+
+const testSystemPrompt = `You are an expert Solidity and Hardhat test engineer.
+Return ONLY the complete contents of a Hardhat Mocha/Chai test file. Do not include prose or markdown fences.
+
+Environment:
+- Hardhat 3 project with ESM ("type": "module")
+- ethers v6
+- Mocha + Chai
+- The test file will be saved at test/Generated.test.js
+- The contract will be saved at contracts/Generated.sol and MUST be named Generated
+
+Use exactly these imports:
+import { expect } from "chai";
+import { network } from "hardhat";
+
+${hardhat3Guide}
 
 Test requirements:
 - Write focused, deterministic tests for the user's spec.
@@ -74,6 +80,53 @@ Test requirements:
 - Include at least two meaningful tests, including every security property described in the spec.
 - The tests must be self-contained and must pass with a correct contract implementing the spec.
 - Do not write the contract. Only write the test file.`;
+
+const breakerSystemPrompt = `You are an expert Solidity security auditor and Hardhat test engineer.
+Return ONLY the complete contents of a Hardhat Mocha/Chai attack test file. Do not include prose or markdown fences.
+
+Environment:
+- Hardhat 3 project with ESM ("type": "module")
+- ethers v6
+- Mocha + Chai
+- The attack test file will be saved at test/Breaker.test.js
+- The contract under test is contracts/Generated.sol, contract name Generated
+- Only reference these Solidity contracts: Generated and BreakerAttacker
+
+A generic malicious receiver contract is available at contracts/BreakerAttacker.sol:
+- configure(address target, bytes payload, uint256 maxReenter)
+- attack() payable: calls target with payload and forwards msg.value
+- reenterDepth() view returns (uint256)
+- sweep(address payable to): sends the attacker contract's ETH balance to to
+- receive(): re-enters target with the same payload up to maxReenter times
+Use it for reentrancy tests with ethers.deployContract("BreakerAttacker", []) and contract.interface.encodeFunctionData(...).
+
+${hardhat3Guide}
+
+Attack requirements:
+- Write focused tests that actively try to break the contract, not just confirm the happy path.
+- Try access-control bypasses: non-owner/non-beneficiary callers, zero address callers, unauthorized withdrawals/revocations/claims.
+- Try calling functions in the wrong order, before setup, or twice.
+- Try zero values, extreme values, invalid parameters, and exact boundary timings.
+- Try reentrancy via BreakerAttacker wherever the contract sends ETH.
+- Try to get funds stuck or drained.
+- Use the expectRevert helper for calls that must fail.
+- Assert invariants that must hold on a secure contract (for example, unauthorized callers cannot reduce the contract balance or change ownership/beneficiary state).
+- Tests must PASS against a correct implementation of the spec. A failing test should indicate a real security bug, not a stylistic preference or behavior the spec does not require.
+- Do not assume specific revert reason strings or custom errors.
+- Always get signers with const [owner, beneficiary, other] = await ethers.getSigners(); and use those variables. Never index a promise such as await ethers.getSigners()[0].
+- contract.connect(...) requires a Signer. Never pass another contract instance to connect(). For reentrancy, the BreakerAttacker contract calls the target itself through attack(); do not call target.connect(attacker).
+- Do not use placeholder or undefined identifiers. Every constant and variable you reference must be declared.
+- Do not assume BreakerAttacker can be the owner. The owner is the account that deploys Generated. Use BreakerAttacker as the beneficiary or as an external caller, not as the owner.
+- Gas and balance rules:
+  - When owner calls revoke, owner pays gas. Never assert ownerAfter - ownerBefore === total, === unvested, or === 0. Instead assert the contract balance/state (for example contract balance is zero after a pre-cliff revoke, or unchanged after a fully-vested revoke), or use ownerAfter > ownerBefore / ownerAfter < ownerBefore, or account for receipt.gasUsed * receipt.gasPrice.
+  - When beneficiary calls claim, beneficiary pays gas. Never assert beneficiaryAfter - beneficiaryBefore === claimed amount or === total. Check the contract balance delta or contract state instead, or assert after > before.
+  - Prefer assertions on contract state and contract balance over user wallet balance deltas.
+- For boundary tests, do not assert exact time-dependent amounts computed from increase() values. Use contract state, ranges, inequalities, or a small tolerance.
+- For revoke freeze tests, assert vestedAfterRevoke >= vestedBeforeRevoke and that vestedAmount() stays constant after advancing time further. Do not require exact equality to a pre-revoke snapshot.
+- Reentrancy tests must be valid: configure BreakerAttacker with target and payload, then call attack() from a normal signer. Assert that funds were not drained and that the contract balance/state is consistent.
+- Each test name must clearly describe the attack being attempted.
+- Do not modify or depend on test/Generated.test.js.
+- Do not write the contract under test or any Solidity contract. Only write the attack test file.`;
 
 const contractSystemPrompt = `You are an expert Solidity engineer.
 Return ONLY the complete Solidity source code. Do not include prose or markdown fences.
@@ -225,14 +278,115 @@ function classifyFailure(errorText) {
   return "contract_failure";
 }
 
-async function verifyLockedTest(expectedHash) {
-  const current = await readFile(testPath, "utf8");
+function classifyFailureBlock(failure) {
+  const clean = stripAnsi(failure.errorText);
+  const hasTestCodeError =
+    /\b(?:TypeError|ReferenceError|SyntaxError)\b/.test(clean) ||
+    /UNSUPPORTED_OPERATION/.test(clean) ||
+    /contract runner does not support sending transactions/.test(clean) ||
+    /Artifact for contract .* not found/.test(clean);
+  const mentionsTestFile =
+    clean.includes("Generated.test.js") || clean.includes("Breaker.test.js");
+  if (hasTestCodeError && mentionsTestFile) {
+    return "broken_test";
+  }
+  return "real_finding";
+}
+
+function findFailureHeader(lines, index) {
+  const header = lines[index].match(/^\s*(\d+)\)\s+(.+?)\s*$/);
+  if (!header) return null;
+
+  const suiteParts = [header[2].trim()];
+  let cursor = index + 1;
+
+  for (let steps = 0; steps < 6 && cursor < lines.length; steps++) {
+    const trimmed = lines[cursor].trim();
+    if (trimmed === "") {
+      cursor += 1;
+      continue;
+    }
+    if (/^\d+\)\s+/.test(trimmed)) return null;
+    if (/^(?:\d+\s+(?:passing|failing)|Test run failed)/i.test(trimmed)) {
+      return null;
+    }
+    if (/(?:Error|Exception):/.test(trimmed)) return null;
+    if (trimmed.endsWith(":")) {
+      const testName = trimmed.slice(0, -1).trim();
+      return {
+        index: Number(header[1]),
+        suiteParts,
+        testName,
+        title: [...suiteParts, testName].join(" > "),
+        endIndex: cursor,
+      };
+    }
+    suiteParts.push(trimmed);
+    cursor += 1;
+  }
+
+  return null;
+}
+
+function parseMochaFailures(output) {
+  const clean = stripAnsi(output).replace(/\r\n/g, "\n");
+  const lines = clean.split("\n");
+  const failures = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const header = findFailureHeader(lines, i);
+    if (!header) continue;
+
+    let blockIndex = header.endIndex + 1;
+    const blockLines = [];
+
+    while (blockIndex < lines.length) {
+      if (findFailureHeader(lines, blockIndex)) break;
+      blockLines.push(lines[blockIndex]);
+      blockIndex += 1;
+    }
+
+    const errorText = blockLines.join("\n").trim();
+    const errorSummary =
+      blockLines.find((line) => line.trim() !== "")?.trim() || "(no error output)";
+    const source = errorText.includes("Breaker.test.js")
+      ? "Breaker.test.js"
+      : errorText.includes("Generated.test.js")
+        ? "Generated.test.js"
+        : "unknown";
+
+    failures.push({
+      index: header.index,
+      suite: header.suiteParts.join(" > "),
+      test: header.testName,
+      title: header.title,
+      errorSummary,
+      errorText,
+      source,
+    });
+
+    i = blockIndex - 1;
+  }
+
+  return failures;
+}
+
+async function verifyLockedFile(filePath, expectedHash, label) {
+  const current = await readFile(filePath, "utf8");
   const currentHash = sha256(current);
   if (currentHash !== expectedHash) {
     throw new Error(
-      `Locked test file changed. Expected sha256 ${expectedHash}, found ${currentHash}. Stopping.`
+      `${label} changed. Expected sha256 ${expectedHash}, found ${currentHash}. Stopping.`
     );
   }
+}
+
+async function verifyLockedTest(expectedHash) {
+  return verifyLockedFile(testPath, expectedHash, "Locked test file");
+}
+
+async function verifyLockedBreakerTest(expectedHash) {
+  return verifyLockedFile(breakerTestPath, expectedHash, "Locked breaker test file");
 }
 
 async function writeLog(logPath, data) {
@@ -274,8 +428,20 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
   let finalMessage = "";
   let fatalError = null;
 
+  let breakerTestSource = "";
+  let breakerTestHash = "";
+  let initialBreakerTestHash = "";
+  let breakerRegenerationCount = 0;
+  let breakerRoundCount = 0;
+  let breakerStatus = "not_run";
+  let breakerMessage = "";
+  let hardening = "not_run";
+
   const attempts = [];
   const testsRegenerated = [];
+  const breakerTestsRegenerated = [];
+  const breakerFindings = [];
+  const breakerRuns = [];
   const events = [];
 
   const emit = (event) => {
@@ -310,12 +476,26 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
       contractFile: "contracts/Generated.sol",
       status,
       result: currentResult(),
+      hardening,
       attemptsUsed: contractAttempt,
       totalTimeMs,
       totalTimeSeconds: Number((totalTimeMs / 1000).toFixed(2)),
       error: fatalError ? fatalError.message : undefined,
       tests_regenerated: testsRegenerated,
       attempts,
+      breaker: {
+        status: breakerStatus,
+        rounds: breakerRoundCount,
+        maxRounds: MAX_BREAKER_ROUNDS,
+        testFile: "test/Breaker.test.js",
+        initialTestHash: initialBreakerTestHash,
+        testHash: breakerTestHash,
+        maxTestRegenerations: MAX_REGENERATIONS,
+        tests_regenerated: breakerTestsRegenerated,
+        findings: breakerFindings,
+        runs: breakerRuns,
+        message: breakerMessage,
+      },
       events,
     });
   };
@@ -344,6 +524,397 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
     await writeFile(testPath, source, "utf8");
     const hash = sha256(await readFile(testPath, "utf8"));
     return { source, hash, resolvedModel: reply.resolvedModel };
+  };
+
+  const generateBreakerTestFile = async ({
+    contractSource,
+    previousTest,
+    errorText,
+    regeneration,
+  }) => {
+    const userContent =
+      regeneration > 0
+        ? `The previous breaker test file has a test-code bug (TypeError, ReferenceError, or SyntaxError in the test file itself), not a contract vulnerability.\n\n` +
+          `Spec:\n${spec}\n\n` +
+          `Contract under test (contracts/Generated.sol):\n\`\`\`solidity\n${contractSource}\`\`\`\n\n` +
+          `Previous breaker test file (test/Breaker.test.js):\n\`\`\`javascript\n${previousTest}\`\`\`\n\n` +
+          `Exact error output:\n${errorText}\n\n` +
+          "Rewrite the complete breaker test file for Hardhat 3 so the test-code error is fixed. Preserve the same attack coverage. Return only the complete corrected test file."
+        : `Spec:\n${spec}\n\n` +
+          `Contract under test (contracts/Generated.sol):\n\`\`\`solidity\n${contractSource}\`\`\`\n\n` +
+          "Write the locked breaker test file now.";
+
+    const reply = await chat(
+      [
+        { role: "system", content: breakerSystemPrompt },
+        { role: "user", content: userContent },
+      ],
+      apiKey,
+      { temperature: 0.1 }
+    );
+
+    const source = stripCodeFences(reply.content);
+    await mkdir(path.dirname(breakerTestPath), { recursive: true });
+    await writeFile(breakerTestPath, source, "utf8");
+    const hash = sha256(await readFile(breakerTestPath, "utf8"));
+    return { source, hash, resolvedModel: reply.resolvedModel };
+  };
+
+  const runBreakerPhase = async () => {
+    breakerStatus = "unresolved";
+    hardening = "unresolved";
+    breakerMessage = "";
+    breakerRoundCount = 0;
+
+    const openFindings = new Map();
+    let findingCounter = 0;
+
+    emit({
+      type: "breaker_started",
+      maxRounds: MAX_BREAKER_ROUNDS,
+      maxTestRegenerations: MAX_REGENERATIONS,
+      testFile: "test/Breaker.test.js",
+      model: activeModel,
+    });
+    await writeRunLog();
+
+    let contractSource = await readFile(contractPath, "utf8");
+    const initialBreaker = await generateBreakerTestFile({ contractSource, regeneration: 0 });
+    activeModel = initialBreaker.resolvedModel || activeModel;
+    breakerTestSource = initialBreaker.source;
+    breakerTestHash = initialBreaker.hash;
+    initialBreakerTestHash = breakerTestHash;
+    emit({
+      type: "breaker_tests_generated",
+      hash: breakerTestHash,
+      testFile: "test/Breaker.test.js",
+      model: activeModel,
+      regeneration: 0,
+    });
+    await writeRunLog();
+
+    let stop = false;
+
+    while (!stop && breakerRoundCount < MAX_BREAKER_ROUNDS) {
+      await verifyLockedTest(testHash);
+      await verifyLockedBreakerTest(breakerTestHash);
+
+      const runStarted = Date.now();
+      const compile = runHardhat(["compile"]);
+      let testResult = { ok: false, output: "", stdout: "", stderr: "" };
+      let testsPassed = 0;
+      let testsFailed = 0;
+      let errorText = "";
+
+      if (!compile.ok) {
+        errorText = compile.output || "(compile produced no output)";
+      } else {
+        testResult = runHardhat([
+          "test",
+          "test/Generated.test.js",
+          "test/Breaker.test.js",
+          "--no-compile",
+        ]);
+        const counts = parseTestCounts(testResult.output);
+        testsPassed = counts.passed;
+        testsFailed = counts.failed;
+
+        if (!testResult.ok || testsFailed > 0 || testsPassed === 0) {
+          errorText = testResult.output || "(tests produced no output)";
+          if (testResult.ok && testsPassed === 0 && testsFailed === 0) {
+            errorText =
+              "No tests were collected from test/Generated.test.js and test/Breaker.test.js.\n\n" +
+              errorText;
+          }
+        }
+      }
+
+      const durationMs = Date.now() - runStarted;
+      const passed = compile.ok && testResult.ok && testsFailed === 0 && testsPassed > 0;
+
+      let failures = [];
+      if (!passed) {
+        if (!compile.ok) {
+          const firstLine =
+            errorText
+              .split("\n")
+              .map((line) => line.trim())
+              .find((line) => line !== "") || "Compilation failed";
+          failures = [
+            {
+              index: 0,
+              suite: "Compilation",
+              test: "contract compilation",
+              title: "Compilation > contract compilation",
+              errorSummary: firstLine,
+              errorText,
+              source: "contract",
+              classification: "real_finding",
+            },
+          ];
+        } else {
+          failures = parseMochaFailures(errorText).map((failure) => ({
+            ...failure,
+            classification: classifyFailureBlock(failure),
+          }));
+        }
+      }
+
+      const brokenBreakerFailures = failures.filter(
+        (failure) =>
+          failure.classification === "broken_test" &&
+          failure.source === "Breaker.test.js"
+      );
+
+      if (brokenBreakerFailures.length > 0) {
+        breakerRuns.push({
+          round: null,
+          counted: false,
+          brokenTest: true,
+          compileOk: compile.ok,
+          testsPassed,
+          testsFailed,
+          findingsCount: 0,
+          timeTakenMs: durationMs,
+          timeTakenSeconds: Number((durationMs / 1000).toFixed(2)),
+          errorText: shortError(errorText),
+          failures: brokenBreakerFailures.map((failure) => ({
+            title: failure.title,
+            source: failure.source,
+            classification: failure.classification,
+            errorSummary: failure.errorSummary,
+          })),
+        });
+
+        if (breakerRegenerationCount >= MAX_REGENERATIONS) {
+          breakerStatus = "unresolved";
+          hardening = "unresolved";
+          breakerMessage = `Breaker tests are still broken after ${MAX_REGENERATIONS} regenerations.`;
+          stop = true;
+          break;
+        }
+
+        breakerRegenerationCount += 1;
+        const regenStarted = Date.now();
+        const oldHash = breakerTestHash;
+        const regen = await generateBreakerTestFile({
+          contractSource,
+          previousTest: breakerTestSource,
+          errorText,
+          regeneration: breakerRegenerationCount,
+        });
+        const regenDurationMs = Date.now() - regenStarted;
+        activeModel = regen.resolvedModel || activeModel;
+        breakerTestSource = regen.source;
+        breakerTestHash = regen.hash;
+
+        breakerTestsRegenerated.push({
+          regeneration: breakerRegenerationCount,
+          oldHash,
+          newHash: breakerTestHash,
+          errorText,
+          timeTakenMs: regenDurationMs,
+          timeTakenSeconds: Number((regenDurationMs / 1000).toFixed(2)),
+          model: activeModel,
+          requestedModel: model,
+        });
+
+        emit({
+          type: "breaker_tests_generated",
+          hash: breakerTestHash,
+          oldHash,
+          relocked: true,
+          regeneration: breakerRegenerationCount,
+          maxTestRegenerations: MAX_REGENERATIONS,
+          testFile: "test/Breaker.test.js",
+          model: activeModel,
+          requestedModel: model,
+          error: shortError(errorText),
+          timeTakenMs: regenDurationMs,
+          timeTakenSeconds: Number((regenDurationMs / 1000).toFixed(2)),
+        });
+        await writeRunLog();
+        continue;
+      }
+
+      breakerRoundCount += 1;
+      const round = breakerRoundCount;
+
+      const realFindings = failures.filter(
+        (failure) =>
+          failure.classification === "real_finding" ||
+          (failure.classification === "broken_test" &&
+            failure.source === "Generated.test.js")
+      );
+
+      breakerRuns.push({
+        round,
+        counted: true,
+        compileOk: compile.ok,
+        testsPassed,
+        testsFailed,
+        findingsCount: realFindings.length,
+        timeTakenMs: durationMs,
+        timeTakenSeconds: Number((durationMs / 1000).toFixed(2)),
+        errorText: passed ? "" : shortError(errorText),
+        failures: realFindings.map((failure) => ({
+          title: failure.title,
+          source: failure.source,
+          classification: failure.classification,
+          errorSummary: failure.errorSummary,
+        })),
+      });
+
+      emit({
+        type: "breaker_result",
+        round,
+        maxRounds: MAX_BREAKER_ROUNDS,
+        findings: realFindings.length,
+        passed: testsPassed,
+        failed: testsFailed,
+        compileOk: compile.ok,
+        success: passed,
+        timeTakenMs: durationMs,
+        timeTakenSeconds: Number((durationMs / 1000).toFixed(2)),
+        error: passed ? "" : shortError(errorText),
+        model: activeModel,
+      });
+
+      const currentKeys = new Set();
+      for (const failure of realFindings) {
+        const key = `${failure.source}::${failure.title}`;
+        currentKeys.add(key);
+
+        if (!openFindings.has(key)) {
+          findingCounter += 1;
+          const finding = {
+            id: findingCounter,
+            attack: failure.title,
+            source: failure.source,
+            whatHappened: failure.errorSummary,
+            error: shortError(failure.errorText, 2000),
+            fixed: false,
+            round,
+            detectedRound: round,
+            fixedRound: null,
+            classification: failure.classification,
+          };
+          openFindings.set(key, finding);
+          breakerFindings.push(finding);
+          emit({
+            type: "finding_detected",
+            findingId: finding.id,
+            attack: finding.attack,
+            source: finding.source,
+            whatHappened: finding.whatHappened,
+            error: finding.error,
+            round,
+            classification: finding.classification,
+            model: activeModel,
+          });
+        } else {
+          const finding = openFindings.get(key);
+          finding.whatHappened = failure.errorSummary;
+          finding.error = shortError(failure.errorText, 2000);
+        }
+      }
+
+      for (const [key, finding] of [...openFindings.entries()]) {
+        if (!finding.fixed && !currentKeys.has(key)) {
+          finding.fixed = true;
+          finding.fixedRound = round;
+          openFindings.delete(key);
+          emit({
+            type: "finding_fixed",
+            findingId: finding.id,
+            attack: finding.attack,
+            source: finding.source,
+            round,
+            detectedRound: finding.detectedRound,
+            model: activeModel,
+          });
+        }
+      }
+
+      if (passed) {
+        breakerStatus = breakerFindings.length > 0 ? "hardened" : "no_findings";
+        hardening = breakerStatus;
+        breakerMessage =
+          breakerStatus === "hardened"
+            ? `Hardened after ${round} breaker round(s).`
+            : "Breaker found no findings.";
+        stop = true;
+        await writeRunLog();
+        break;
+      }
+
+      if (round >= MAX_BREAKER_ROUNDS) {
+        breakerStatus = "unresolved";
+        hardening = "unresolved";
+        breakerMessage = `Breaker still found ${openFindings.size} unresolved finding(s) after ${MAX_BREAKER_ROUNDS} rounds.`;
+        stop = true;
+        await writeRunLog();
+        break;
+      }
+
+      if (realFindings.length > 0) {
+        const currentContract = await readFile(contractPath, "utf8");
+        const fixReply = await chat(
+          [
+            { role: "system", content: contractSystemPrompt },
+            {
+              role: "user",
+              content:
+                `The contract failed breaker round ${round}. Fix the contract so it passes BOTH locked test files. Do not change either test file.\n\n` +
+                `Spec:\n${spec}\n\n` +
+                `Locked original tests (test/Generated.test.js):\n\`\`\`javascript\n${testSource}\`\`\`\n\n` +
+                `Locked breaker tests (test/Breaker.test.js):\n\`\`\`javascript\n${breakerTestSource}\`\`\`\n\n` +
+                `Current contract (contracts/Generated.sol):\n\`\`\`solidity\n${currentContract}\`\`\`\n\n` +
+                `Failing output:\n${errorText}\n\n` +
+                "Return the corrected complete contract only. Do not change the tests.",
+            },
+          ],
+          apiKey,
+          { temperature: 0.1 }
+        );
+        activeModel = fixReply.resolvedModel || activeModel;
+        await writeFile(contractPath, stripCodeFences(fixReply.content), "utf8");
+        contractSource = await readFile(contractPath, "utf8");
+        emit({
+          type: "contract_generated",
+          file: path.relative(projectRoot, contractPath),
+          model: activeModel,
+          requestedModel: model,
+          reason: "breaker_fix",
+          round,
+        });
+        await writeRunLog();
+      } else {
+        breakerStatus = "unresolved";
+        hardening = "unresolved";
+        breakerMessage = "Breaker run failed without a classifiable finding.";
+        stop = true;
+        await writeRunLog();
+        break;
+      }
+    }
+
+    if (breakerStatus === "unresolved" && !breakerMessage) {
+      breakerMessage = `Breaker phase ended unresolved after ${breakerRoundCount} round(s).`;
+    }
+
+    emit({
+      type: "breaker_finished",
+      status: breakerStatus,
+      rounds: breakerRoundCount,
+      maxRounds: MAX_BREAKER_ROUNDS,
+      findings: breakerFindings.length,
+      fixedFindings: breakerFindings.filter((finding) => finding.fixed).length,
+      unresolvedFindings: breakerFindings.filter((finding) => !finding.fixed).length,
+      message: breakerMessage,
+      model: activeModel,
+    });
+    await writeRunLog();
   };
 
   emit({
@@ -606,6 +1177,10 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
       }
     }
 
+    if (success) {
+      await runBreakerPhase();
+    }
+
     const totalTimeMs = Date.now() - runStartMs;
     const result = success ? "passed" : status === "stuck" ? "stuck" : "failed";
     const message = success
@@ -617,6 +1192,7 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
       result,
       status,
       message,
+      hardening,
       attemptsUsed: contractAttempt,
       maxAttempts: MAX_ATTEMPTS,
       totalTimeMs,
@@ -632,6 +1208,7 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
       result,
       status,
       message,
+      hardening,
       attemptsUsed: contractAttempt,
       totalTimeMs,
       totalTimeSeconds: Number((totalTimeMs / 1000).toFixed(2)),
@@ -652,6 +1229,7 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
         status,
         message: `fixloop error: ${error.message}`,
         error: error.message,
+        hardening,
         attemptsUsed: contractAttempt,
         maxAttempts: MAX_ATTEMPTS,
         totalTimeMs,
