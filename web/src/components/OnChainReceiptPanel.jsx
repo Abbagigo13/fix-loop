@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   Wallet,
 } from "lucide-react";
+import ConnectWalletModal from "./ConnectWalletModal.jsx";
+import { useWalletConnection } from "../hooks/useWalletConnection.js";
 import {
   ARC_TESTNET,
   REGISTRY_ABI,
@@ -44,6 +46,11 @@ function receiptFromResult(result, txHash = "") {
   };
 }
 
+function shortenAddress(address) {
+  if (!address) return "—";
+  return `${address.slice(0, 6)}…${address.slice(-4)}`;
+}
+
 export default function OnChainReceiptPanel({ reportHash, contractSha256, onToast }) {
   const [receipt, setReceipt] = useState(null);
   const [checking, setChecking] = useState(false);
@@ -51,10 +58,23 @@ export default function OnChainReceiptPanel({ reportHash, contractSha256, onToas
   const [publishing, setPublishing] = useState(false);
   const [pendingHash, setPendingHash] = useState("");
   const [publishError, setPublishError] = useState("");
-  const [wrongNetwork, setWrongNetwork] = useState(false);
-  const [switching, setSwitching] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
 
-  const hasWallet = typeof window !== "undefined" && Boolean(window.ethereum);
+  const {
+    wallets,
+    discovering,
+    connectingRdns,
+    connected,
+    error: walletError,
+    switching,
+    connect,
+    disconnect,
+    switchNetwork,
+    clearError,
+  } = useWalletConnection({ onToast });
+
+  const isConnected = Boolean(connected);
+  const isArcTestnet = connected?.chainId === ARC_TESTNET.chainId;
 
   const checkReceipt = useCallback(async () => {
     if (!REGISTRY_ADDRESS) return;
@@ -80,70 +100,19 @@ export default function OnChainReceiptPanel({ reportHash, contractSha256, onToas
     checkReceipt();
   }, [checkReceipt]);
 
-  async function handleSwitchNetwork() {
-    setSwitching(true);
-    setPublishError("");
-    try {
-      if (!window.ethereum) return;
-      const provider = new BrowserProvider(window.ethereum);
-      try {
-        await provider.send("wallet_switchEthereumChain", [
-          { chainId: ARC_TESTNET.chainIdHex },
-        ]);
-      } catch (switchError) {
-        const code = switchError?.code ?? switchError?.info?.error?.code;
-        if (code === 4902) {
-          await provider.send("wallet_addEthereumChain", [
-            {
-              chainId: ARC_TESTNET.chainIdHex,
-              chainName: ARC_TESTNET.chainName,
-              nativeCurrency: ARC_TESTNET.nativeCurrency,
-              rpcUrls: [ARC_TESTNET.rpcUrl],
-              blockExplorerUrls: [ARC_TESTNET.blockExplorerUrl],
-            },
-          ]);
-          await provider.send("wallet_switchEthereumChain", [
-            { chainId: ARC_TESTNET.chainIdHex },
-          ]);
-        } else {
-          throw switchError;
-        }
-      }
-      setWrongNetwork(false);
-      onToast?.("success", "Network switched", "Wallet is now on Arc Testnet.");
-    } catch (error) {
-      if (isUserRejected(error)) {
-        setPublishError("Network switch was rejected in your wallet.");
-      } else {
-        setPublishError(
-          "Could not switch to Arc Testnet. Add it manually using the Arc Testnet chain details."
-        );
-      }
-    } finally {
-      setSwitching(false);
+  useEffect(() => {
+    if (connected && modalOpen) {
+      setModalOpen(false);
     }
-  }
+  }, [connected, modalOpen]);
 
   async function handlePublish() {
+    if (!connected || connected.chainId !== ARC_TESTNET.chainId) return;
     setPublishError("");
-    setWrongNetwork(false);
-    if (!window.ethereum) {
-      setPublishError("No browser wallet detected. Install a wallet to publish.");
-      return;
-    }
+    setPublishing(true);
 
-    let provider;
     try {
-      provider = new BrowserProvider(window.ethereum);
-      await provider.send("eth_requestAccounts", []);
-      const network = await provider.getNetwork();
-      if (network.chainId !== BigInt(ARC_TESTNET.chainId)) {
-        setWrongNetwork(true);
-        setPublishError("Wrong network. Switch your wallet to Arc Testnet to publish.");
-        return;
-      }
-
-      setPublishing(true);
+      const provider = new BrowserProvider(connected.wallet.provider);
       const signer = await provider.getSigner();
       const contract = new Contract(REGISTRY_ADDRESS, REGISTRY_ABI, signer);
       const reportHashBytes = normalizeBytes32Hex(reportHash);
@@ -191,6 +160,15 @@ export default function OnChainReceiptPanel({ reportHash, contractSha256, onToas
     }
   }
 
+  const publishLabel = !isConnected
+    ? "Connect wallet"
+    : publishing
+      ? "Publishing..."
+      : "Publish on-chain receipt";
+  const publishDisabled = isConnected
+    ? !isArcTestnet || publishing || checking
+    : false;
+
   return (
     <section className="report-section onchain-panel">
       <div className="report-section-head">
@@ -213,6 +191,70 @@ export default function OnChainReceiptPanel({ reportHash, contractSha256, onToas
             <code>FixLoopRegistry</code> on Arc Testnet. Anyone can look up the receipt at{" "}
             <Link to="/app/verify">/app/verify</Link>.
           </p>
+
+          {connected ? (
+            <div className="wallet-connected-bar">
+              <div className="wallet-connected-main">
+                <span className="wallet-icon" aria-hidden="true">
+                  {connected.wallet.icon ? (
+                    <img src={connected.wallet.icon} alt="" className="wallet-icon-img" />
+                  ) : (
+                    <span className="wallet-icon-fallback">
+                      {connected.wallet.name.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div className="wallet-row-name">{connected.wallet.name}</div>
+                  <div className="wallet-row-sub mono">{shortenAddress(connected.account)}</div>
+                </div>
+              </div>
+              <div className="wallet-connected-actions">
+                <span className={`badge ${isArcTestnet ? "badge-success" : "badge-warning"}`}>
+                  {isArcTestnet ? "Arc Testnet" : "Wrong network"}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setModalOpen(true)}
+                >
+                  Manage
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={disconnect}
+                >
+                  Disconnect
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {!modalOpen && connected && !isArcTestnet ? (
+            <div className="inline-alert is-warning">
+              <AlertTriangle size={16} aria-hidden="true" />
+              <span style={{ flex: 1 }}>
+                {walletError || "Wrong network. Switch to Arc Testnet to publish."}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={switchNetwork}
+                disabled={switching}
+              >
+                {switching ? <Loader2 size={13} className="spin" /> : null}
+                Switch to Arc Testnet
+              </button>
+            </div>
+          ) : null}
+
+          {!modalOpen && walletError && (!connected || isArcTestnet) ? (
+            <div className="inline-alert" role="alert">
+              <AlertTriangle size={16} aria-hidden="true" />
+              <span>{walletError}</span>
+            </div>
+          ) : null}
 
           {checking ? (
             <div className="inline-alert is-info">
@@ -278,33 +320,29 @@ export default function OnChainReceiptPanel({ reportHash, contractSha256, onToas
             </div>
           ) : (
             <>
-              {!hasWallet ? (
-                <div className="inline-alert is-warning">
-                  <Wallet size={16} aria-hidden="true" />
-                  <span>
-                    No browser wallet detected. Install a MetaMask-style wallet to publish:{" "}
-                    <a href="https://metamask.io/download/" target="_blank" rel="noreferrer">
-                      metamask.io/download
-                    </a>
-                  </span>
-                </div>
-              ) : (
-                <div className="report-link-row">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={handlePublish}
-                    disabled={publishing || checking}
-                  >
-                    {publishing ? (
-                      <Loader2 size={15} className="spin" />
-                    ) : (
-                      <ShieldCheck size={15} />
-                    )}
-                    {publishing ? "Publishing..." : "Publish on-chain receipt"}
-                  </button>
-                </div>
-              )}
+              <div className="report-link-row">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    if (!isConnected) {
+                      setModalOpen(true);
+                    } else {
+                      handlePublish();
+                    }
+                  }}
+                  disabled={publishDisabled}
+                >
+                  {publishing ? (
+                    <Loader2 size={15} className="spin" />
+                  ) : !isConnected ? (
+                    <Wallet size={15} />
+                  ) : (
+                    <ShieldCheck size={15} />
+                  )}
+                  {publishLabel}
+                </button>
+              </div>
 
               {pendingHash ? (
                 <div className="inline-alert is-info">
@@ -318,24 +356,6 @@ export default function OnChainReceiptPanel({ reportHash, contractSha256, onToas
                 </div>
               ) : null}
 
-              {wrongNetwork ? (
-                <div className="inline-alert is-warning">
-                  <AlertTriangle size={16} aria-hidden="true" />
-                  <span style={{ flex: 1 }}>
-                    Wrong network. Switch to Arc Testnet (chain ID {ARC_TESTNET.chainId}).
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={handleSwitchNetwork}
-                    disabled={switching}
-                  >
-                    {switching ? <Loader2 size={13} className="spin" /> : null}
-                    Add / switch to Arc Testnet
-                  </button>
-                </div>
-              ) : null}
-
               {publishError ? (
                 <div className="inline-alert" role="alert">
                   <AlertTriangle size={16} aria-hidden="true" />
@@ -346,6 +366,23 @@ export default function OnChainReceiptPanel({ reportHash, contractSha256, onToas
           )}
         </>
       )}
+
+      <ConnectWalletModal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          clearError();
+        }}
+        wallets={wallets}
+        discovering={discovering}
+        connectingRdns={connectingRdns}
+        connected={connected}
+        error={walletError}
+        onSelect={connect}
+        onDisconnect={disconnect}
+        onSwitchNetwork={switchNetwork}
+        switching={switching}
+      />
     </section>
   );
 }
