@@ -468,6 +468,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
   let testSource = "";
   let testHash = "";
   let initialTestHash = "";
+  let contractSourceSnapshot = "";
   let contractAttempt = 0;
   let regenerationCount = 0;
   let evaluationNumber = 0;
@@ -527,6 +528,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       initialTestHash,
       testHash,
       contractFile: "contracts/Generated.sol",
+      contractSource: contractSourceSnapshot,
       status,
       result: currentResult(),
       hardening,
@@ -969,6 +971,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
         activeModel = fixReply.resolvedModel || activeModel;
         await writeFile(contractPath, stripCodeFences(fixReply.content), "utf8");
         contractSource = await readFile(contractPath, "utf8");
+        contractSourceSnapshot = contractSource;
         emit({
           type: "contract_generated",
           file: path.relative(projectRoot, contractPath),
@@ -1040,6 +1043,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
     if (seeded) {
       await mkdir(path.dirname(contractPath), { recursive: true });
       await writeFile(contractPath, seedSource, "utf8");
+      contractSourceSnapshot = seedSource;
       emit({
         type: "contract_generated",
         file: path.relative(projectRoot, contractPath),
@@ -1066,8 +1070,10 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
         { temperature: 0.1 }
       );
       activeModel = contractReply.resolvedModel || activeModel;
+      const generatedContractSource = stripCodeFences(contractReply.content);
       await mkdir(path.dirname(contractPath), { recursive: true });
-      await writeFile(contractPath, stripCodeFences(contractReply.content), "utf8");
+      await writeFile(contractPath, generatedContractSource, "utf8");
+      contractSourceSnapshot = generatedContractSource;
       emit({
         type: "contract_generated",
         file: path.relative(projectRoot, contractPath),
@@ -1257,6 +1263,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
         );
         activeModel = fixReply.resolvedModel || activeModel;
         await writeFile(contractPath, stripCodeFences(fixReply.content), "utf8");
+        contractSourceSnapshot = await readFile(contractPath, "utf8");
         emit({
           type: "contract_generated",
           file: path.relative(projectRoot, contractPath),
@@ -1294,12 +1301,20 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       ? `RESULT: PASSED on attempt ${successAttempt}/${MAX_ATTEMPTS}.`
       : finalMessage;
 
+    if (success) {
+      try {
+        contractSourceSnapshot = await readFile(contractPath, "utf8");
+      } catch {}
+    }
+
     emit({
       type: "run_finished",
       result,
       status,
       message,
       hardening,
+      testHash,
+      contractSource: contractSourceSnapshot,
       attemptsUsed: contractAttempt,
       maxAttempts: MAX_ATTEMPTS,
       totalTimeMs,
@@ -1316,6 +1331,8 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       status,
       message,
       hardening,
+      testHash,
+      contractSource: contractSourceSnapshot,
       attemptsUsed: contractAttempt,
       totalTimeMs,
       totalTimeSeconds: Number((totalTimeMs / 1000).toFixed(2)),
@@ -1337,6 +1354,8 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
         message: `fixloop error: ${error.message}`,
         error: error.message,
         hardening,
+        testHash,
+        contractSource: contractSourceSnapshot,
         attemptsUsed: contractAttempt,
         maxAttempts: MAX_ATTEMPTS,
         totalTimeMs,

@@ -10,6 +10,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "..");
 const runsDir = path.join(projectRoot, "runs");
 const PORT = 8787;
+const DEMO_SEEDS = {
+  "vulnerable-vault": "examples/VulnerableVault.sol",
+};
+const FORBIDDEN_PATH_FIELDS = [
+  "seedContract",
+  "seed",
+  "seedFile",
+  "path",
+  "file",
+  "contractPath",
+];
 
 const app = express();
 app.disable("x-powered-by");
@@ -99,6 +110,13 @@ function writeSse(res, event) {
 app.post("/api/runs", runLimiter, async (req, res) => {
   const body = req.body ?? {};
   const spec = body.spec;
+  const demo = body.demo;
+
+  for (const field of FORBIDDEN_PATH_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(body, field)) {
+      return res.status(400).json({ error: "Custom file paths are not accepted." });
+    }
+  }
 
   if (typeof spec !== "string" || spec.trim().length === 0) {
     return res.status(400).json({ error: "spec must be a non-empty string." });
@@ -106,6 +124,15 @@ app.post("/api/runs", runLimiter, async (req, res) => {
   if (spec.length > 1500) {
     return res.status(400).json({ error: "spec must be at most 1500 characters." });
   }
+
+  let seedContract;
+  if (demo !== undefined) {
+    if (typeof demo !== "string" || !Object.prototype.hasOwnProperty.call(DEMO_SEEDS, demo)) {
+      return res.status(400).json({ error: "Unknown demo id." });
+    }
+    seedContract = path.resolve(projectRoot, DEMO_SEEDS[demo]);
+  }
+
   if (activeRun) {
     return res.status(409).json({ error: "A run is already in progress.", id: activeRun.id });
   }
@@ -150,7 +177,7 @@ app.post("/api/runs", runLimiter, async (req, res) => {
 
   activeRun = run;
 
-  const enginePromise = runFixLoop(cleanSpec, onEvent)
+  const enginePromise = runFixLoop(cleanSpec, onEvent, seedContract ? { seedContract } : {})
     .then((result) => {
       run.done = true;
       run.result = result;

@@ -4,3 +4,4 @@ artifacts/
 cache/
 runs/
 types/
+web/dist/
