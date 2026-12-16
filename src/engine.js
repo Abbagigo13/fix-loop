@@ -20,12 +20,13 @@ const contractPath = path.join(projectRoot, "contracts", "Generated.sol");
 const runsDir = path.join(projectRoot, "runs");
 const hardhatCli = path.join(projectRoot, "node_modules", "hardhat", "dist", "src", "cli.js");
 
-const hardhat3Guide = `Verified Hardhat 3 guide (follow exactly):
+function buildHardhat3Guide(contractName) {
+  return `Verified Hardhat 3 guide (follow exactly):
 - Get ethers and the time helpers from the same network connection:
   const { ethers, networkHelpers } = await network.getOrCreate();
   network.connect() also works in Hardhat 3.25.0 but is deprecated; prefer getOrCreate() or create().
 - Signers: const [owner, beneficiary, other] = await ethers.getSigners();
-- Deploy: const contract = await ethers.deployContract("Generated", [...args]); await contract.waitForDeployment();
+- Deploy: const contract = await ethers.deployContract("${contractName}", [...args]); await contract.waitForDeployment();
 - Contract address: await contract.getAddress() (ethers v6). Never use contract.address.
 - Send ETH to a payable function: await contract.connect(sender).deposit({ value: ethers.parseEther("1") });
   Or send a plain transaction: await sender.sendTransaction({ to: await contract.getAddress(), value: amount });
@@ -51,8 +52,10 @@ const hardhat3Guide = `Verified Hardhat 3 guide (follow exactly):
     }
     expect(reverted).to.equal(true);
   }`;
+}
 
-const testSystemPrompt = `You are an expert Solidity and Hardhat test engineer.
+function buildTestSystemPrompt(contractName) {
+  return `You are an expert Solidity and Hardhat test engineer.
 Return ONLY the complete contents of a Hardhat Mocha/Chai test file. Do not include prose or markdown fences.
 
 Environment:
@@ -60,13 +63,13 @@ Environment:
 - ethers v6
 - Mocha + Chai
 - The test file will be saved at test/Generated.test.js
-- The contract will be saved at contracts/Generated.sol and MUST be named Generated
+- The contract will be saved at contracts/Generated.sol and MUST be named ${contractName}
 
 Use exactly these imports:
 import { expect } from "chai";
 import { network } from "hardhat";
 
-${hardhat3Guide}
+${buildHardhat3Guide(contractName)}
 
 Test requirements:
 - Write focused, deterministic tests for the user's spec.
@@ -80,8 +83,10 @@ Test requirements:
 - Include at least two meaningful tests, including every security property described in the spec.
 - The tests must be self-contained and must pass with a correct contract implementing the spec.
 - Do not write the contract. Only write the test file.`;
+}
 
-const breakerSystemPrompt = `You are an expert Solidity security auditor and Hardhat test engineer.
+function buildBreakerSystemPrompt(contractName) {
+  return `You are an expert Solidity security auditor and Hardhat test engineer.
 Return ONLY the complete contents of a Hardhat Mocha/Chai attack test file. Do not include prose or markdown fences.
 
 Environment:
@@ -89,8 +94,14 @@ Environment:
 - ethers v6
 - Mocha + Chai
 - The attack test file will be saved at test/Breaker.test.js
-- The contract under test is contracts/Generated.sol, contract name Generated
-- Only reference these Solidity contracts: Generated and BreakerAttacker
+- The contract under test is contracts/Generated.sol, contract name ${contractName}
+- Only reference these Solidity contracts: ${contractName} and BreakerAttacker
+
+Use exactly these imports at the top of the file:
+import { expect } from "chai";
+import { network } from "hardhat";
+
+Use ESM only. Never use require() or module.exports. Never reference ethers, network, or networkHelpers without declaring them first. Get them with const { ethers, networkHelpers } = await network.getOrCreate();.
 
 A generic malicious receiver contract is available at contracts/BreakerAttacker.sol:
 - configure(address target, bytes payload, uint256 maxReenter)
@@ -100,7 +111,7 @@ A generic malicious receiver contract is available at contracts/BreakerAttacker.
 - receive(): re-enters target with the same payload up to maxReenter times
 Use it for reentrancy tests with ethers.deployContract("BreakerAttacker", []) and contract.interface.encodeFunctionData(...).
 
-${hardhat3Guide}
+${buildHardhat3Guide(contractName)}
 
 Attack requirements:
 - Write focused tests that actively try to break the contract, not just confirm the happy path.
@@ -108,6 +119,15 @@ Attack requirements:
 - Try calling functions in the wrong order, before setup, or twice.
 - Try zero values, extreme values, invalid parameters, and exact boundary timings.
 - Try reentrancy via BreakerAttacker wherever the contract sends ETH.
+- Reentrancy attack recipe for vault-like contracts:
+  1. Deploy BreakerAttacker.
+  2. First give the attacker contract a balance inside the vault: configure it with the deposit payload and maxReenter 0, then call attacker.attack({ value: depositAmount }). The attacker contract itself must be the depositor so msg.sender has a vault balance.
+  3. Reconfigure the attacker with the withdraw payload (for example vault.interface.encodeFunctionData("withdraw(uint256)", [depositAmount]) or "withdraw()") and maxReenter 5.
+  4. Call attacker.attack() with NO value. The vault sends ETH to the attacker contract, triggering receive(), which re-enters withdraw.
+  5. Assert invariants: other users' vault balances are unchanged, the vault retains their funds, and the attacker cannot withdraw more than its own deposit.
+- Do not send ETH to a non-payable withdraw function. Do not call withdraw with value. Use a deposit payload with value first, then reconfigure to withdraw and call attack() with zero value.
+- Do not require attack() to revert on a secure contract. The outer withdraw can succeed while the reentrant call is blocked. Assert that funds were not drained.
+- If the contract has overloaded functions, use the full signature syntax, for example vault["withdraw(uint256)"](amount) or vault["withdraw()"]().
 - Try to get funds stuck or drained.
 - Use the expectRevert helper for calls that must fail.
 - Assert invariants that must hold on a secure contract (for example, unauthorized callers cannot reduce the contract balance or change ownership/beneficiary state).
@@ -116,7 +136,7 @@ Attack requirements:
 - Always get signers with const [owner, beneficiary, other] = await ethers.getSigners(); and use those variables. Never index a promise such as await ethers.getSigners()[0].
 - contract.connect(...) requires a Signer. Never pass another contract instance to connect(). For reentrancy, the BreakerAttacker contract calls the target itself through attack(); do not call target.connect(attacker).
 - Do not use placeholder or undefined identifiers. Every constant and variable you reference must be declared.
-- Do not assume BreakerAttacker can be the owner. The owner is the account that deploys Generated. Use BreakerAttacker as the beneficiary or as an external caller, not as the owner.
+- Do not assume BreakerAttacker can be the owner. The owner is the account that deploys ${contractName}. Use BreakerAttacker as the beneficiary or as an external caller, not as the owner.
 - Gas and balance rules:
   - When owner calls revoke, owner pays gas. Never assert ownerAfter - ownerBefore === total, === unvested, or === 0. Instead assert the contract balance/state (for example contract balance is zero after a pre-cliff revoke, or unchanged after a fully-vested revoke), or use ownerAfter > ownerBefore / ownerAfter < ownerBefore, or account for receipt.gasUsed * receipt.gasPrice.
   - When beneficiary calls claim, beneficiary pays gas. Never assert beneficiaryAfter - beneficiaryBefore === claimed amount or === total. Check the contract balance delta or contract state instead, or assert after > before.
@@ -127,17 +147,20 @@ Attack requirements:
 - Each test name must clearly describe the attack being attempted.
 - Do not modify or depend on test/Generated.test.js.
 - Do not write the contract under test or any Solidity contract. Only write the attack test file.`;
+}
 
-const contractSystemPrompt = `You are an expert Solidity engineer.
+function buildContractSystemPrompt(contractName) {
+  return `You are an expert Solidity engineer.
 Return ONLY the complete Solidity source code. Do not include prose or markdown fences.
 
 Requirements:
-- The contract MUST be named Generated.
+- The contract MUST be named ${contractName}.
 - The file will be saved at contracts/Generated.sol.
 - Use pragma solidity ^0.8.28;
 - Be self-contained: do not import external packages.
 - Implement exactly what the locked tests require.
 - The tests are locked and must never be changed, weakened, or worked around.`;
+}
 
 function stripCodeFences(text) {
   const fenced = text.match(/```[a-zA-Z0-9_+-]*\s*\r?\n([\s\S]*?)```/);
@@ -349,11 +372,13 @@ function parseMochaFailures(output) {
     const errorText = blockLines.join("\n").trim();
     const errorSummary =
       blockLines.find((line) => line.trim() !== "")?.trim() || "(no error output)";
-    const source = errorText.includes("Breaker.test.js")
-      ? "Breaker.test.js"
-      : errorText.includes("Generated.test.js")
-        ? "Generated.test.js"
-        : "unknown";
+    const suiteText = header.suiteParts.join(" > ");
+    const source =
+      errorText.includes("Breaker.test.js") || /\bBreaker\b/.test(suiteText)
+        ? "Breaker.test.js"
+        : errorText.includes("Generated.test.js") || suiteText.length > 0
+          ? "Generated.test.js"
+          : "unknown";
 
     failures.push({
       index: header.index,
@@ -394,7 +419,7 @@ async function writeLog(logPath, data) {
   await writeFile(logPath, JSON.stringify(data, null, 2) + "\n", "utf8");
 }
 
-export async function runFixLoop(specInput, onEvent = () => {}) {
+export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
   const spec = typeof specInput === "string" ? specInput.trim() : "";
   if (!spec) {
     throw new Error("Spec must be a non-empty string.");
@@ -408,6 +433,31 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
   const envModel = process.env.FIXLOOP_MODEL?.trim();
   const model = envModel || FALLBACK_MODEL;
   const modelSource = envModel ? "FIXLOOP_MODEL" : "fallback";
+
+  let seedSource = null;
+  let seedPath = null;
+  let seedRelative = null;
+  let contractName = "Generated";
+
+  if (options.seedContract) {
+    seedPath = path.resolve(process.cwd(), options.seedContract);
+    try {
+      seedSource = await readFile(seedPath, "utf8");
+    } catch {
+      throw new Error(`Seed contract not found or unreadable: ${options.seedContract}`);
+    }
+    const seedMatch = seedSource.match(/\bcontract\s+([A-Za-z_][A-Za-z0-9_]*)/);
+    if (!seedMatch) {
+      throw new Error(`Seed file does not contain a Solidity contract: ${options.seedContract}`);
+    }
+    contractName = seedMatch[1];
+    seedRelative = path.relative(projectRoot, seedPath);
+  }
+
+  const seeded = Boolean(seedSource);
+  const testSystemPrompt = buildTestSystemPrompt(contractName);
+  const breakerSystemPrompt = buildBreakerSystemPrompt(contractName);
+  const contractSystemPrompt = buildContractSystemPrompt(contractName);
 
   const startedAt = new Date().toISOString();
   const runStartMs = Date.now();
@@ -465,6 +515,9 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
       runId,
       startedAt,
       spec,
+      seeded,
+      seedFile: seedRelative,
+      contractName,
       model: activeModel,
       requestedModel: model,
       modelSource,
@@ -657,6 +710,42 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
             ...failure,
             classification: classifyFailureBlock(failure),
           }));
+
+          if (failures.length === 0) {
+            const clean = stripAnsi(errorText);
+            const isTestCodeError =
+              /\b(?:TypeError|ReferenceError|SyntaxError)\b/.test(clean) ||
+              /require is not defined/.test(clean);
+            if (isTestCodeError) {
+              const errorLine =
+                clean
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .find((line) => /Error:/.test(line)) ||
+                clean
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .find((line) => line !== "") ||
+                "Test file error";
+              const source = clean.includes("Breaker.test.js")
+                ? "Breaker.test.js"
+                : clean.includes("Generated.test.js")
+                  ? "Generated.test.js"
+                  : "unknown";
+              failures = [
+                {
+                  index: 0,
+                  suite: source === "Breaker.test.js" ? "Breaker" : "Generated",
+                  test: "test file load error",
+                  title: `${source === "Breaker.test.js" ? "Breaker" : "Generated"} > test file load error`,
+                  errorSummary: errorLine,
+                  errorText,
+                  source,
+                  classification: "broken_test",
+                },
+              ];
+            }
+          }
         }
       }
 
@@ -920,6 +1009,9 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
   emit({
     type: "run_started",
     spec,
+    seeded,
+    seedFile: seedRelative,
+    contractName,
     model: activeModel,
     requestedModel: model,
     modelSource,
@@ -945,31 +1037,46 @@ export async function runFixLoop(specInput, onEvent = () => {}) {
     });
     await writeRunLog();
 
-    const contractReply = await chat(
-      [
-        { role: "system", content: contractSystemPrompt },
-        {
-          role: "user",
-          content:
-            `Spec:\n${spec}\n\n` +
-            `Locked tests (test/Generated.test.js):\n\`\`\`javascript\n${testSource}\`\`\`\n\n` +
-            "Write the complete contract now.",
-        },
-      ],
-      apiKey,
-      { temperature: 0.1 }
-    );
-    activeModel = contractReply.resolvedModel || activeModel;
-    await mkdir(path.dirname(contractPath), { recursive: true });
-    await writeFile(contractPath, stripCodeFences(contractReply.content), "utf8");
-    emit({
-      type: "contract_generated",
-      file: path.relative(projectRoot, contractPath),
-      model: activeModel,
-      requestedModel: model,
-      reason: "initial",
-      attempt: null,
-    });
+    if (seeded) {
+      await mkdir(path.dirname(contractPath), { recursive: true });
+      await writeFile(contractPath, seedSource, "utf8");
+      emit({
+        type: "contract_generated",
+        file: path.relative(projectRoot, contractPath),
+        model: null,
+        requestedModel: model,
+        reason: "seed",
+        attempt: null,
+        seeded: true,
+        source: seedRelative,
+      });
+    } else {
+      const contractReply = await chat(
+        [
+          { role: "system", content: contractSystemPrompt },
+          {
+            role: "user",
+            content:
+              `Spec:\n${spec}\n\n` +
+              `Locked tests (test/Generated.test.js):\n\`\`\`javascript\n${testSource}\`\`\`\n\n` +
+              "Write the complete contract now.",
+          },
+        ],
+        apiKey,
+        { temperature: 0.1 }
+      );
+      activeModel = contractReply.resolvedModel || activeModel;
+      await mkdir(path.dirname(contractPath), { recursive: true });
+      await writeFile(contractPath, stripCodeFences(contractReply.content), "utf8");
+      emit({
+        type: "contract_generated",
+        file: path.relative(projectRoot, contractPath),
+        model: activeModel,
+        requestedModel: model,
+        reason: "initial",
+        attempt: null,
+      });
+    }
     await writeRunLog();
 
     let stop = false;

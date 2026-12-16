@@ -1,9 +1,32 @@
 #!/usr/bin/env node
 import { runFixLoop } from "./src/engine.js";
 
-const spec = process.argv.slice(2).join(" ").trim();
+const rawArgs = process.argv.slice(2);
+let seedContract;
+const specParts = [];
+
+for (let i = 0; i < rawArgs.length; i++) {
+  const arg = rawArgs[i];
+  if (arg === "--seed") {
+    if (i + 1 >= rawArgs.length || rawArgs[i + 1].startsWith("--")) {
+      console.error("--seed requires a path.");
+      process.exit(1);
+    }
+    seedContract = rawArgs[++i];
+  } else if (arg.startsWith("--seed=")) {
+    seedContract = arg.slice("--seed=".length);
+    if (!seedContract) {
+      console.error("--seed requires a path.");
+      process.exit(1);
+    }
+  } else {
+    specParts.push(arg);
+  }
+}
+
+const spec = specParts.join(" ").trim();
 if (!spec) {
-  console.error('Usage: node fixloop.js "plain-English contract spec"');
+  console.error('Usage: node fixloop.js "plain-English contract spec" [--seed path/to/Contract.sol]');
   process.exit(1);
 }
 
@@ -12,6 +35,9 @@ function printEvent(event) {
     case "run_started":
       console.log("fixloop");
       console.log(`Spec: ${event.spec}`);
+      if (event.seeded) {
+        console.log(`Seed: ${event.seedFile}`);
+      }
       console.log(`Model: ${event.requestedModel} (${event.modelSource})`);
       console.log(`Max attempts: ${event.maxAttempts}`);
       console.log(`Max test regenerations: ${event.maxTestRegenerations}`);
@@ -23,7 +49,11 @@ function printEvent(event) {
       console.log("");
       break;
     case "contract_generated":
-      if (event.reason === "initial") {
+      if (event.reason === "seed") {
+        console.log(`Using seed contract: ${event.source}`);
+        console.log(`Wrote ${event.file}`);
+        console.log("");
+      } else if (event.reason === "initial") {
         console.log("Generating initial contract...");
         console.log(`Wrote ${event.file}`);
         console.log(`Resolved model: ${event.model}`);
@@ -117,7 +147,7 @@ function printEvent(event) {
 }
 
 try {
-  await runFixLoop(spec, printEvent);
+  await runFixLoop(spec, printEvent, { seedContract });
 } catch (error) {
   console.error(`fixloop error: ${error.message}`);
   process.exitCode = 1;
