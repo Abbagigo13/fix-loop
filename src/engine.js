@@ -766,6 +766,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
   let breakerMessage = "";
   let hardening = "not_run";
   let heuristicWarnings = [];
+  let finalHeuristicWarnings = [];
   let heuristicRegenerationUsed = false;
 
   const attempts = [];
@@ -813,6 +814,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       result: currentResult(),
       hardening,
       heuristicWarnings,
+      finalHeuristicWarnings,
       attemptsUsed: contractAttempt,
       totalTimeMs,
       totalTimeSeconds: Number((totalTimeMs / 1000).toFixed(2)),
@@ -829,6 +831,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
         maxTestRegenerations: MAX_REGENERATIONS,
         tests_regenerated: breakerTestsRegenerated,
         heuristicWarnings,
+        finalHeuristicWarnings,
         heuristicRegenerationUsed,
         findings: breakerFindings,
         runs: breakerRuns,
@@ -1364,6 +1367,19 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       }
     }
 
+    const finalContractSource = await readFile(contractPath, "utf8");
+    finalHeuristicWarnings = scanForReentrancyRisk(finalContractSource);
+    for (const warning of heuristicWarnings) {
+      const stillFlagged = finalHeuristicWarnings.some(
+        (finalWarning) => finalWarning.functionName === warning.functionName
+      );
+      warning.addressed = !stillFlagged;
+      warning.status = stillFlagged ? "still_flagged" : "addressed";
+      warning.resolution = stillFlagged
+        ? "Still flagged: review manually"
+        : "Addressed: the final contract no longer matches this pattern";
+    }
+
     if (breakerStatus === "unresolved" && !breakerMessage) {
       breakerMessage = `Breaker phase ended unresolved after ${breakerRoundCount} round(s).`;
     }
@@ -1377,6 +1393,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       fixedFindings: breakerFindings.filter((finding) => finding.fixed).length,
       unresolvedFindings: breakerFindings.filter((finding) => !finding.fixed).length,
       heuristicWarnings,
+      finalHeuristicWarnings,
       message: breakerMessage,
       model: activeModel,
     });
@@ -1688,6 +1705,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       message,
       hardening,
       heuristicWarnings,
+      finalHeuristicWarnings,
       testHash,
       contractSource: contractSourceSnapshot,
       attemptsUsed: contractAttempt,
@@ -1707,6 +1725,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       message,
       hardening,
       heuristicWarnings,
+      finalHeuristicWarnings,
       testHash,
       contractSource: contractSourceSnapshot,
       attemptsUsed: contractAttempt,
@@ -1731,6 +1750,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
         error: error.message,
         hardening,
         heuristicWarnings,
+        finalHeuristicWarnings,
         testHash,
         contractSource: contractSourceSnapshot,
         attemptsUsed: contractAttempt,

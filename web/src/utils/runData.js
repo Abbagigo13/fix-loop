@@ -225,6 +225,7 @@ export function buildRunView(events, running = false) {
   const attemptItems = new Map();
   const findingItems = new Map();
   let breakerPhaseItem = null;
+  let heuristicItem = null;
 
   let runStarted = null;
   let runFinished = null;
@@ -356,14 +357,15 @@ export function buildRunView(events, running = false) {
           ? event.heuristicWarnings
           : [];
         if (heuristic.length > 0) {
-          items.push({
+          heuristicItem = {
             id: "heuristic-precheck",
             kind: "heuristic",
             title: "Heuristic pre-check flagged a possible reentrancy risk",
             status: "warning",
             warnings: heuristic,
             timestamp: event.timestamp,
-          });
+          };
+          items.push(heuristicItem);
         }
         breakerPhaseItem = {
           id: "breaker-phase",
@@ -466,6 +468,33 @@ export function buildRunView(events, running = false) {
               : "done";
         if (breakerPhaseItem) {
           breakerPhaseItem.status = finishedStatus;
+        }
+        const finalHeuristicWarnings = Array.isArray(event.heuristicWarnings)
+          ? event.heuristicWarnings
+          : [];
+        if (finalHeuristicWarnings.length > 0) {
+          if (heuristicItem) {
+            heuristicItem.warnings = finalHeuristicWarnings;
+            heuristicItem.status = finalHeuristicWarnings.some(
+              (warning) => !(warning.addressed === true || warning.status === "addressed")
+            )
+              ? "warning"
+              : "done";
+          } else {
+            heuristicItem = {
+              id: "heuristic-precheck",
+              kind: "heuristic",
+              title: "Heuristic pre-check flagged a possible reentrancy risk",
+              status: finalHeuristicWarnings.some(
+                (warning) => !(warning.addressed === true || warning.status === "addressed")
+              )
+                ? "warning"
+                : "done",
+              warnings: finalHeuristicWarnings,
+              timestamp: event.timestamp,
+            };
+            items.push(heuristicItem);
+          }
         }
         items.push({
           id: "breaker-finished",

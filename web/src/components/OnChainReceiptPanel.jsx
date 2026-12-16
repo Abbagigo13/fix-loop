@@ -321,7 +321,7 @@ export default function OnChainReceiptPanel({ reportHash, contractSha256, onToas
             kind: "error",
             code: "wallet_timeout",
             message:
-              "No response from the wallet. Check that your wallet is unlocked and on Arc Testnet, then try again.",
+              "No response from the wallet. Check that it is unlocked and on Arc Testnet, then try again.",
             action: "retry",
           });
           return;

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFile, readdir } from "node:fs/promises";
-import { runFixLoop } from "../src/engine.js";
+import { runFixLoop, scanForReentrancyRisk } from "../src/engine.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "..");
@@ -211,19 +211,36 @@ function buildReport(record, fallbackId) {
     : Array.isArray(breaker.heuristicWarnings)
       ? breaker.heuristicWarnings
       : [];
-  const heuristicFindings = heuristicSource.map((warning, index) => ({
-    id: index + 1,
-    functionName: warning.functionName ?? "",
-    entryPoints: Array.isArray(warning.entryPoints) ? warning.entryPoints : [],
-    reason: warning.reason ?? "",
-    call: warning.call ?? "",
-    stateUpdate: warning.stateUpdate ?? "",
-    line: warning.line ?? null,
-    heuristic: true,
-    confirmed: false,
-  }));
   const contractSource = record.contractSource || "";
   const contractSha256 = sha256Hex(contractSource);
+  const finalHeuristicWarnings = scanForReentrancyRisk(contractSource);
+  const heuristicFindings = heuristicSource.map((warning, index) => {
+    const stillFlagged = finalHeuristicWarnings.some(
+      (finalWarning) => finalWarning.functionName === warning.functionName
+    );
+    const status = warning.status || (stillFlagged ? "still_flagged" : "addressed");
+    const addressed =
+      typeof warning.addressed === "boolean" ? warning.addressed : status === "addressed";
+    const resolution =
+      warning.resolution ||
+      (addressed
+        ? "Addressed: the final contract no longer matches this pattern"
+        : "Still flagged: review manually");
+    return {
+      id: index + 1,
+      functionName: warning.functionName ?? "",
+      entryPoints: Array.isArray(warning.entryPoints) ? warning.entryPoints : [],
+      reason: warning.reason ?? "",
+      call: warning.call ?? "",
+      stateUpdate: warning.stateUpdate ?? "",
+      line: warning.line ?? null,
+      heuristic: true,
+      confirmed: false,
+      status,
+      addressed: Boolean(addressed),
+      resolution,
+    };
+  });
 
   const core = {
     attemptsUsed,

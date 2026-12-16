@@ -212,25 +212,41 @@ function TimelineBody({ item }) {
     return (
       <>
         <div className="timeline-sub">
-          Heuristic pre-check only — not a confirmed attack. Review manually.
+          Heuristic pre-check only — not a confirmed attack. Original warnings stay visible as
+          history.
         </div>
         <div className="heuristic-warning-list">
-          {(item.warnings || []).map((warning, index) => (
-            <div key={index} className="finding-card">
-              <div className="finding-top">
-                <div className="finding-name">{warning.functionName}</div>
-                <span className="badge badge-warning">heuristic</span>
+          {(item.warnings || []).map((warning, index) => {
+            const addressed =
+              warning.addressed === true || warning.status === "addressed";
+            const resolution =
+              warning.resolution ||
+              (addressed
+                ? "Addressed: the final contract no longer matches this pattern"
+                : "Still flagged: review manually");
+            return (
+              <div key={index} className={`finding-card ${addressed ? "is-fixed" : ""}`}>
+                <div className="finding-top">
+                  <div className="finding-name">{warning.functionName}</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    <span className="badge badge-warning">heuristic</span>
+                    <span className={`badge ${addressed ? "badge-success" : "badge-warning"}`}>
+                      {addressed ? "addressed" : "still flagged"}
+                    </span>
+                  </div>
+                </div>
+                <div className="finding-what">{warning.reason}</div>
+                <div className="timeline-sub">{resolution}</div>
+                <div className="timeline-details">
+                  {warning.entryPoints?.length ? (
+                    <span className="badge">entry: {warning.entryPoints.join(", ")}</span>
+                  ) : null}
+                  {warning.line ? <span className="badge">line {warning.line}</span> : null}
+                  <span className="badge">not confirmed attack</span>
+                </div>
               </div>
-              <div className="finding-what">{warning.reason}</div>
-              <div className="timeline-details">
-                {warning.entryPoints?.length ? (
-                  <span className="badge">entry: {warning.entryPoints.join(", ")}</span>
-                ) : null}
-                {warning.line ? <span className="badge">line {warning.line}</span> : null}
-                <span className="badge badge-warning">not confirmed</span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </>
     );
