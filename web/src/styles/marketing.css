@@ -1932,3 +1932,153 @@
     text-decoration: none !important;
   }
 }
+
+/* On-chain receipt + verify page */
+
+.onchain-panel .inline-alert {
+  margin-top: 12px;
+}
+
+.onchain-panel a,
+.verify-page a {
+  color: var(--accent-2);
+}
+
+.onchain-panel .btn,
+.verify-page .btn {
+  text-decoration: none;
+}
+
+.onchain-receipt-card {
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid var(--success-border);
+  border-radius: var(--radius-md);
+  background: rgba(126, 226, 168, 0.06);
+}
+
+.onchain-receipt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.onchain-receipt-head > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--success);
+  font-size: 14px;
+}
+
+.onchain-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.report-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.verify-form {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.verify-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--text);
+  font-size: 13px;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.verify-input::placeholder {
+  color: var(--text-dim);
+}
+
+.verify-input:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 4px rgba(255, 90, 44, 0.08);
+}
+
+.verify-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 32px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.02);
+  text-align: center;
+}
+
+.verify-state h3 {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.verify-state p {
+  max-width: 54ch;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.verify-state .hash-pill {
+  word-break: break-all;
+}
+
+@media (max-width: 640px) {
+  .verify-form {
+    flex-direction: column;
+  }
+
+  .verify-form .btn {
+    width: 100%;
+  }
+
+  .onchain-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .onchain-receipt-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+@media print {
+  .report-link-row,
+  .onchain-panel .btn {
+    display: none !important;
+  }
+
+  .onchain-receipt-card {
+    background: #fff !important;
+    border-color: #bbb !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .onchain-receipt-head > div {
+    color: #111 !important;
+  }
+}

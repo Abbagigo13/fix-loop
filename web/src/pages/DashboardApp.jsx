@@ -6,6 +6,7 @@ import NewRunPanel from "../components/NewRunPanel.jsx";
 import RunView from "../components/RunView.jsx";
 import HistoryView from "../components/HistoryView.jsx";
 import ReportPage from "./ReportPage.jsx";
+import VerifyPage from "./VerifyPage.jsx";
 import Toasts from "../components/Toasts.jsx";
 import { API_BASE, DEMO_SPEC, EVENT_TYPES, apiGetRun, apiGetRuns, apiStartRun } from "../api.js";
 import { eventsFromRecord } from "../utils/runData.js";
@@ -30,6 +31,7 @@ export default function DashboardApp() {
 
   const isDashboard = pathname === "/app" || pathname === "/app/";
   const isHistory = pathname === "/app/history" || pathname === "/app/history/";
+  const isVerify = pathname === "/app/verify" || pathname === "/app/verify/";
   const reportMatch = pathname.match(/^\/app\/runs\/([^/]+)\/report\/?$/);
   const reportRunId = reportMatch ? decodeURIComponent(reportMatch[1]) : null;
   const isReport = Boolean(reportRunId);
@@ -40,18 +42,22 @@ export default function DashboardApp() {
   usePageMeta(
     isReport
       ? "Proof report — FixLoop"
-      : isSaved
-        ? "Saved run — FixLoop"
-        : isHistory
-          ? "History — FixLoop"
-          : "Dashboard — FixLoop",
+      : isVerify
+        ? "Verify receipt — FixLoop"
+        : isSaved
+          ? "Saved run — FixLoop"
+          : isHistory
+            ? "History — FixLoop"
+            : "Dashboard — FixLoop",
     isReport
       ? "Shareable FixLoop proof report with hashes, attempts, findings, and contract source."
-      : isSaved
-        ? "Saved FixLoop run timeline and result."
-        : isHistory
-          ? "Past FixLoop runs with saved timelines and proof reports."
-          : "Run FixLoop, watch live attempts, breaker findings, and saved proof reports."
+      : isVerify
+        ? "Verify a FixLoop reportHash receipt on Arc Testnet without a wallet."
+        : isSaved
+          ? "Saved FixLoop run timeline and result."
+          : isHistory
+            ? "Past FixLoop runs with saved timelines and proof reports."
+            : "Run FixLoop, watch live attempts, breaker findings, and saved proof reports."
   );
 
   const [serverOnline, setServerOnline] = useState(null);
@@ -386,6 +392,8 @@ export default function DashboardApp() {
               onOpenRun={(id) => navigate(`/app/runs/${encodeURIComponent(id)}`)}
             />
           ) : null}
+
+          {isVerify ? <VerifyPage /> : null}
 
           {isReport ? <ReportPage runId={reportRunId} onToast={pushToast} /> : null}
 

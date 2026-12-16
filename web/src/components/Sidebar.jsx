@@ -4,6 +4,7 @@ import {
   History,
   Home,
   LayoutDashboard,
+  Search,
   ShieldCheck,
 } from "lucide-react";
 
@@ -11,6 +12,7 @@ const NAV_ITEMS = [
   { id: "home", label: "Home", to: "/", icon: Home },
   { id: "dashboard", label: "Dashboard", to: "/app", icon: LayoutDashboard },
   { id: "history", label: "History", to: "/app/history", icon: History },
+  { id: "verify", label: "Verify", to: "/app/verify", icon: Search },
   { id: "docs", label: "Docs", to: "/docs", icon: BookOpen },
 ];
 
@@ -20,6 +22,7 @@ function isItemActive(id, pathname) {
   if (id === "history") {
     return pathname.startsWith("/app/history") || pathname.startsWith("/app/runs");
   }
+  if (id === "verify") return pathname === "/app/verify" || pathname === "/app/verify/";
   if (id === "docs") return pathname === "/docs" || pathname.startsWith("/docs/");
   return false;
 }

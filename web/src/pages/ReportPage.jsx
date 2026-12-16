@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { apiGetReport } from "../api.js";
 import CodeBlock from "../components/CodeBlock.jsx";
+import OnChainReceiptPanel from "../components/OnChainReceiptPanel.jsx";
 import { formatDuration, formatTime } from "../utils/format.js";
 
 const VERIFY_CONTRACT = `node -e 'const fs=require("fs"),c=require("crypto");const r=JSON.parse(fs.readFileSync("report.json","utf8"));console.log(c.createHash("sha256").update(r.contractSource,"utf8").digest("hex"))'`;
@@ -331,6 +332,12 @@ export default function ReportPage({ runId, onToast }) {
           })}
         </div>
       </section>
+
+      <OnChainReceiptPanel
+        reportHash={report.reportHash}
+        contractSha256={report.contractSha256}
+        onToast={onToast}
+      />
 
       <section className="report-section">
         <div className="report-section-head">
