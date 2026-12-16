@@ -50,14 +50,16 @@ It is **not** for production deployment, multi-user hosting, or replacing a prof
 - Express API with SSE live events, one-run-at-a-time locking, rate limiting, and CORS for localhost only
 - Server-side vulnerable-vault demo allowlist
 - Normalized proof report endpoint with `reportCanonical` and `reportHash`
-- Vite + React web app: landing page, docs, dashboard, history, saved run view, and printable proof report
+- On-chain receipt registry (`FixLoopRegistry`) on Arc Testnet, EIP-6963 wallet publishing on the report page, and read-only `/app/verify` lookup
+- Proof report heuristic findings marked Addressed or Still flagged after the final contract is re-scanned
+- Vite + React web app: landing page, docs, dashboard, history, saved run view, printable proof report, and verify page
 - Intentionally vulnerable demo contract: `examples/VulnerableVault.sol`
 - Documentation in `docs/`
 
 ### Out of scope (not built)
 
 - Real security auditing or formal verification
-- Mainnet deployment, wallet integration, or transaction signing
+- Mainnet deployment, fiat on-ramps, or production custody
 - Multi-user accounts or authentication
 - Cloud hosting, databases, or queues
 - Guaranteed vulnerability coverage
@@ -65,15 +67,46 @@ It is **not** for production deployment, multi-user hosting, or replacing a prof
 
 ## Real demo proof
 
-The seeded vulnerable-vault demo uses `examples/VulnerableVault.sol`, which has an intentional reentrancy bug. In the saved demo run:
+The seeded vulnerable-vault demo uses `examples/VulnerableVault.sol`, which has an intentional reentrancy bug. In saved run `2026-12-16T11-11-55-008Z`:
 
-- 2 reentrancy findings found
-- 2 findings fixed
-- Breaker round 1: 13 tests passing, 2 failing
-- Breaker round 2: 15 tests passing, 0 failing
+- 3 findings found and 3 fixed
+- Breaker round 1: 11 tests passing, 3 failing
+- Breaker round 2: 14 tests passing, 0 failing
+- 1 contract attempt, 32.25s total time
 - Hardening status: `hardened`
 
-Those are real numbers from the saved run, not invented metrics.
+These are real numbers read from that run log, not invented metrics. Results vary between runs because the models are non-deterministic.
+
+## On-chain receipt (Arc Testnet)
+
+FixLoopRegistry is deployed on Arc Testnet at:
+
+- Contract: `0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB`
+- Chain ID: `5042002`
+- Explorer: https://explorer.testnet.arc.io/address/0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB
+
+The proof report page has a **Publish on-chain receipt** button. Wallet discovery uses EIP-6963 (tested with Rabby), and the person signs with their own wallet. The server never holds a wallet key. A receipt cannot be overwritten: `FixLoopRegistry.publish` reverts if the same `reportHash` was already published. `/app/verify` looks up any `reportHash` read-only and needs no wallet.
+
+A receipt only proves that this exact report hash existed at that time from that wallet. It does **not** prove the contract is safe.
+
+Deployed demo receipt example for run `2026-12-16T09-11-24-207Z`:
+
+- Report hash: `51db37df891871dda4189350e0f0eeea6135f777ef9db00f205c28b2b19ddbb5` (published as `0x51db37df891871dda4189350e0f0eeea6135f777ef9db00f205c28b2b19ddbb5`)
+- Transaction: `0xe9fad2ce965d60f8bf66ee17c57b6b4a5cee1b96e28f2d559c82c32a75b9f16b`
+- Explorer: https://explorer.testnet.arc.io/tx/0xe9fad2ce965d60f8bf66ee17c57b6b4a5cee1b96e28f2d559c82c32a75b9f16b
+
+## Built with Fireworks Nexus
+
+The project was built with OpenCode connected to Nexus (Nexus Auto, open-weight models only). At runtime the engine calls the Fireworks chat API through the Nexus router model (`FIXLOOP_MODEL`, falling back to `nexus`).
+
+Real model ids that appear in the saved run logs:
+
+- `deepseek-v4p1-flash-1017-ultrafast`
+- `deepseek-v4p1-flash-1214-ultrafast`
+- `glm-5p3`
+- `nexus` (the requested router)
+
+Nexus mattered because the loop makes many model calls per run: test generation, contract writing, fixes, breaker test generation, and re-locks. Speed matters when those calls are stacked in one run. No benchmark or speedup claim is made beyond what is recorded in the run logs.
 
 ## Quick start
 
@@ -91,9 +124,20 @@ Create `.env` in the project root:
 ```dotenv
 FIREWORKS_API_KEY=your_fireworks_api_key_here
 FIXLOOP_MODEL=nexus
+# Only needed for deploying FixLoopRegistry:
+ARC_RPC_URL=
+DEPLOYER_PRIVATE_KEY=
 ```
 
-`FIXLOOP_MODEL` is optional; if omitted, the engine falls back to `nexus`. Never commit `.env`. See `.env.example` for placeholders.
+`FIXLOOP_MODEL` is optional; if omitted, the engine falls back to `nexus`. `ARC_RPC_URL` and `DEPLOYER_PRIVATE_KEY` are only needed if you deploy the registry yourself. Use a throwaway test wallet for `DEPLOYER_PRIVATE_KEY`, never commit it, and never paste it into chat. Never commit `.env`. See `.env.example` for placeholders.
+
+To show the on-chain receipt UI, set the deployed registry address in `web/.env`:
+
+```dotenv
+VITE_REGISTRY_ADDRESS=0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB
+```
+
+`web/.env` must be exactly at `web/.env` (not the root `.env`) because Vite loads environment files from `web/`. `web/.env.example` contains an empty placeholder. Never commit `web/.env`.
 
 Start the backend and frontend in two terminals:
 
@@ -117,6 +161,17 @@ Routes:
 - `/app/history` — run history
 - `/app/runs/:id` — saved run
 - `/app/runs/:id/report` — printable proof report
+- `/app/verify` — read-only on-chain receipt lookup by reportHash
+
+## Demo script (60–90 seconds)
+
+1. Open the landing page at `/`.
+2. Go to `/app` and click **Run the vulnerable-vault demo**.
+3. Watch the live timeline: locked tests, seed contract, attempts, breaker rounds, heuristic warning, findings, and final result.
+4. Open **Open proof report** from the result card.
+5. In **Publish on-chain receipt**, choose your wallet, confirm the transaction, and wait for the receipt.
+6. Copy the report hash and verify it at `/app/verify`.
+7. Open the explorer link to see the receipt transaction on Arc Testnet.
 
 ## CLI usage
 
@@ -162,7 +217,9 @@ There is no authentication because this is a local tool. Do not expose the serve
 
 ## Proof report
 
-`GET /api/runs/:id/report` returns a normalized JSON report with run metadata, seed name only, timestamps, result, hardening, attempts, time, models, hashes, re-locks, breaker rounds, findings, contract source, and `contractSha256`.
+`GET /api/runs/:id/report` returns a normalized JSON report with run metadata, seed name only, timestamps, result, hardening, attempts, time, models, hashes, re-locks, breaker rounds, findings, heuristic findings, contract source, and `contractSha256`.
+
+Hardening statuses are `hardened`, `no_findings`, `unresolved`, and `unverified_risk`. After the breaker phase ends, the engine re-runs the heuristic scan on the final contract source. Earlier heuristic warnings are kept visible and marked **Addressed** or **Still flagged**; `unverified_risk` means the heuristic flagged a risk the attack tests did not confirm and manual review is needed.
 
 `reportHash` is SHA-256 over `reportCanonical`, which contains only these fields, sorted alphabetically at every level with no whitespace:
 
@@ -178,7 +235,23 @@ spec
 testHash
 ```
 
-The report page at `/app/runs/:id/report` shows the hashes, findings, attempts, contract source, and exact Node/Git Bash commands to recompute the hashes. It also supports Download JSON, Print / Save as PDF, and Copy report link.
+The report page at `/app/runs/:id/report` shows the hashes, findings, heuristic findings, attempts, contract source, and exact Node/Git Bash commands to recompute the hashes. It also supports Download JSON, Print / Save as PDF, and Copy report link.
+
+### Sample report
+
+A real report for run `2026-12-16T09-11-24-207Z` is saved at [docs/sample-report.json](docs/sample-report.json). It contains no API key, private key, or local file paths.
+
+Verify `contractSha256` from `docs/sample-report.json`:
+
+```bash
+node -e 'const fs=require("fs"),c=require("crypto");const r=JSON.parse(fs.readFileSync("docs/sample-report.json","utf8"));console.log(c.createHash("sha256").update(r.contractSource,"utf8").digest("hex"))'
+```
+
+Verify `reportCanonical` and `reportHash`:
+
+```bash
+node -e 'const fs=require("fs"),c=require("crypto");const r=JSON.parse(fs.readFileSync("docs/sample-report.json","utf8"));const core={attemptsUsed:r.attemptsUsed,breakerTestHash:r.breakerTestHash,contractSha256:r.contractSha256,findingsCount:r.findingsCount,findingsFixedCount:r.findingsFixedCount,hardening:r.hardening,result:r.result,spec:r.spec,testHash:r.testHash};const canonical=JSON.stringify(core);console.log("canonical matches:",canonical===r.reportCanonical);console.log("reportHash:",c.createHash("sha256").update(canonical,"utf8").digest("hex"));console.log("expected:  ",r.reportHash);'
+```
 
 ## Project structure
 
@@ -187,20 +260,31 @@ fixloop/
 ├── src/engine.js               # Core engine: locked tests, fix loop, breaker pass
 ├── fixloop.js                  # CLI wrapper (supports --seed)
 ├── server/server.js            # Express API, SSE, demo allowlist, proof report
+├── scripts/deploy-registry.js  # Deploys FixLoopRegistry to Arc Testnet
 ├── contracts/
 │   ├── Counter.sol             # Tiny sample contract
 │   ├── Generated.sol           # Generated contract from the latest run
-│   └── BreakerAttacker.sol     # Generic malicious receiver for reentrancy tests
+│   ├── BreakerAttacker.sol     # Generic malicious receiver for reentrancy tests
+│   └── FixLoopRegistry.sol     # On-chain report receipt registry
 ├── examples/
 │   └── VulnerableVault.sol     # Intentionally vulnerable demo seed
 ├── test/
 │   ├── Counter.js              # Sample test
+│   ├── Registry.test.js        # FixLoopRegistry tests
 │   ├── Generated.test.js       # Locked original tests from latest run
 │   └── Breaker.test.js         # Locked breaker tests from latest run
 ├── runs/                       # Saved run JSON logs (git-ignored)
-├── web/                        # Vite + React landing, docs, dashboard, report
-└── docs/                       # Detailed project docs
+├── web/                        # Vite + React landing, docs, dashboard, report, verify
+└── docs/                       # Detailed project docs and sample-report.json
 ```
+
+## Troubleshooting (Windows)
+
+- Run installers and Nexus/OpenCode setup commands in **Git Bash**, matching the rest of this guide.
+- Restart the terminal after installing Node.js, Git, or other tools so PATH changes take effect.
+- `VITE_REGISTRY_ADDRESS` must be in `web/.env` (exactly at `web/.env`), not the root `.env`.
+- If the wallet is on the wrong network, use **Add / switch to Arc Testnet** or add it manually: Chain ID `5042002`, RPC `https://rpc.testnet.arc.io`, symbol `USDC`, explorer `https://explorer.testnet.arc.io`.
+- If no wallet appears in the chooser, the wallet must support EIP-6963; install/update a compatible wallet and refresh the page.
 
 ## Documentation
 
@@ -210,15 +294,18 @@ fixloop/
 - [Security and Limits](docs/security.md) — key handling, locked-test rules, report integrity, LLM risks
 - [Hackathon Notes](docs/hackathon.md) — pitch, demo script, real numbers, scope
 - [Agent Guide](docs/agents.md) — conventions and constraints for coding agents
+- [Sample Report](docs/sample-report.json) — real proof report for run `2026-12-16T09-11-24-207Z`
 
 ## Security and limits
 
 - The Fireworks API key is read from `.env` on the server only.
-- `.env` is git-ignored; `.env.example` has placeholders only.
+- The server never holds a wallet private key. On-chain receipts are signed by the user's own wallet.
+- `.env` and `web/.env` are git-ignored; `.env.example` and `web/.env.example` have placeholders only. `DEPLOYER_PRIVATE_KEY` is only for deploying the registry and should use a throwaway test wallet.
+- An on-chain receipt only proves that the exact report hash existed at that time from that wallet. It does not prove the contract is safe.
 - CORS allows only `http://localhost:5173`.
 - Rate limits: 120 requests/min globally, 10 run starts/min.
 - One run at a time; concurrent starts return HTTP 409.
 - Locked test hashes are verified before every attempt; contract repair prompts only return contract source.
 - `reportHash` is a tamper-evident hash for the report content, not a signature or proof of correctness.
-- Models can miss bugs. The breaker pass is best-effort, and the reentrancy pre-check is a heuristic, not a full analyzer. `unverified_risk` means manual review is needed. FixLoop is not a security audit and cannot prove a contract is safe.
+- Models can miss bugs. The breaker pass is best-effort, and the reentrancy pre-check is a heuristic, not a full analyzer. After the breaker phase, the final contract is re-scanned and earlier heuristic warnings are marked Addressed or Still flagged. `unverified_risk` means manual review is needed. FixLoop is not a security audit and cannot prove a contract is safe.
 - `npm audit` reports transitive advisories in the Hardhat/tooling dependency tree; review before any production use.

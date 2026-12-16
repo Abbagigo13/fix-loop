@@ -14,7 +14,8 @@ A local-first pipeline with three surfaces:
 
 1. **Engine (`src/engine.js`)** — generates tests from a spec, hashes and locks them, writes/fixes the contract against those tests, then runs a breaker pass that attacks the contract and fixes real findings.
 2. **API server (`server/server.js`)** — Express API with SSE streaming, one-run-at-a-time locking, saved run history, the allowlisted vulnerable-vault demo seed, and a normalized proof report endpoint.
-3. **Web app (`web/`)** — Vite + React landing page, docs, live dashboard, history, saved run view, and a printable proof report page.
+3. **Web app (`web/`)** — Vite + React landing page, docs, live dashboard, history, saved run view, printable proof report, and read-only `/app/verify` receipt lookup.
+4. **On-chain receipt (Arc Testnet)** — `FixLoopRegistry` lets a user publish a report hash from their own EIP-6963 wallet; receipts cannot be overwritten.
 
 Plus a CLI wrapper (`fixloop.js`) for running the engine directly.
 
@@ -29,15 +30,15 @@ Plus a CLI wrapper (`fixloop.js`) for running the engine directly.
 
 ## Real demo numbers
 
-From the seeded vulnerable-vault demo run:
+From saved run `2026-12-16T11-11-55-008Z` (seeded vulnerable-vault demo):
 
-- 2 reentrancy findings found
-- 2 findings fixed
-- Breaker round 1: 13 tests passing, 2 failing
-- Breaker round 2: 15 tests passing, 0 failing
+- 3 findings found and 3 fixed
+- Breaker round 1: 11 tests passing, 3 failing
+- Breaker round 2: 14 tests passing, 0 failing
+- 1 contract attempt, 32.25s total time
 - Hardening status: `hardened`
 
-These numbers come from the actual run record. They are not invented metrics, customer logos, testimonials, or partner claims.
+These numbers come from the actual run record. Results vary between runs because the models are non-deterministic. They are not invented metrics, customer logos, testimonials, or partner claims.
 
 ## Tech stack
 
@@ -46,6 +47,10 @@ These numbers come from the actual run record. They are not invented metrics, cu
 - **Server:** Express 5, CORS, express-rate-limit, Server-Sent Events
 - **Frontend:** Vite 8, React 19, React Router 7, lucide-react, custom CSS design system
 - **Storage:** `runs/<runId>.json`; generated files in `contracts/Generated.sol`, `test/Generated.test.js`, `test/Breaker.test.js`
+
+## Built with Fireworks Nexus
+
+The project was built with OpenCode connected to Nexus (Nexus Auto, open-weight models only). At runtime the engine calls the Fireworks chat API through the Nexus router model. Real model ids that appear in the saved run logs are `deepseek-v4p1-flash-1017-ultrafast`, `deepseek-v4p1-flash-1214-ultrafast`, `glm-5p3`, and the requested router `nexus`. The loop makes many model calls per run (test generation, contract writing, fixes, breaker test generation, and re-locks), so model speed matters. No benchmark or speedup claim is made beyond what is recorded in the run logs.
 
 ## 3-minute demo script
 
@@ -57,14 +62,15 @@ These numbers come from the actual run record. They are not invented metrics, cu
    - seed contract loaded
    - test re-lock if the test generator needs a fix
    - attempt passes
-   - breaker phase finds 2 reentrancy findings
+   - heuristic pre-check warning for the vulnerable function
+   - breaker phase finds reentrancy findings
    - contract hardened
    - breaker round 2 passes all tests
    - final result: `passed`, hardening: `hardened`
 5. Open **Open proof report** from the result card.
-6. Show the hashes, findings table, contract source, and “How to verify”.
-7. Download JSON, or print/save as PDF.
-8. Show the history page and the saved run.
+6. Show the hashes, findings table, heuristic findings (Addressed/Still flagged), contract source, and “How to verify”.
+7. Publish the on-chain receipt with your own wallet, then verify the report hash at `/app/verify` and open the explorer link.
+8. Download JSON, or print/save as PDF, and show the history page and saved run.
 
 ## What is real vs. what is not
 
@@ -77,14 +83,16 @@ Real and working:
 - Saved run logs and history
 - SSE live timeline
 - Proof report endpoint with canonical report hash
-- Landing page, docs, dashboard, history, saved run, and report pages
+- On-chain receipt registry on Arc Testnet, EIP-6963 wallet publishing, and read-only `/app/verify`
+- Landing page, docs, dashboard, history, saved run, report, and verify pages
 - Server-side demo allowlist and path rejection
 
 Not claimed:
 
 - It is not an audit and cannot prove a contract is safe.
 - There is no authentication; it is a local tool.
-- There is no mainnet deployment flow, wallet integration, multi-user support, or formal verification.
+- There is no mainnet deployment flow, fiat on-ramp, multi-user support, or formal verification.
+- A receipt only proves that the exact report hash existed at that time from that wallet; it does not prove the contract is safe.
 - There are no invented customers, partners, testimonials, or performance metrics.
 - The breaker pass is best-effort and limited to 3 rounds.
 

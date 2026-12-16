@@ -63,7 +63,7 @@ What the engine does:
 5. On failure, sends the contract and error output back to the model for a corrected contract only.
 6. If the test file itself has a `TypeError`, `ReferenceError`, or `SyntaxError`, treats it as a broken test and regenerates/re-locks it (max 2 regenerations, not counted as contract attempts).
 7. Stops early as `stuck` if the same normalized error repeats on two consecutive attempts.
-8. After the main loop passes, runs a deterministic heuristic reentrancy pre-check, then the breaker phase (max 3 rounds) against `test/Breaker.test.js`. If the heuristic flags a risk and a breaker round reports 0 findings, the engine regenerates the breaker tests once with a stricter prompt. If it still finds nothing, hardening becomes `unverified_risk`.
+8. After the main loop passes, runs a deterministic heuristic reentrancy pre-check, then the breaker phase (max 3 rounds) against `test/Breaker.test.js`. If the heuristic flags a risk and a breaker round reports 0 findings, the engine regenerates the breaker tests once with a stricter prompt. If it still finds nothing, hardening becomes `unverified_risk`. After the breaker phase ends, the final contract is re-scanned and earlier heuristic warnings are kept as history and marked Addressed or Still flagged.
 9. Saves the run record to `runs/<runId>.json`.
 
 The CLI prints a readable summary, including the breaker phase and hardening status.
@@ -74,16 +74,16 @@ The CLI prints a readable summary, including the breaker phase and hardening sta
 node fixloop.js "A vault where users deposit ETH and can withdraw only their own balance, never more than they deposited, and other users' funds can never be taken." --seed examples/VulnerableVault.sol
 ```
 
-`examples/VulnerableVault.sol` is intentionally vulnerable and must never be deployed. The expected demo result is:
+`examples/VulnerableVault.sol` is intentionally vulnerable and must never be deployed. In saved run `2026-12-16T11-11-55-008Z`:
 
-- Main tests pass.
-- Breaker finds 2 reentrancy findings.
-- Model fixes the contract.
-- Breaker round 1: 13 passed, 2 failed.
-- Breaker round 2: 15 passed, 0 failed.
+- Main tests passed after one broken-test check and 1 contract attempt.
+- Breaker found 3 findings and fixed 3.
+- Breaker round 1: 11 passed, 3 failed.
+- Breaker round 2: 14 passed, 0 failed.
 - Hardening: `hardened`.
+- Total time: 32.25s.
 
-LLM output is non-deterministic, so exact attempt counts or model names can vary between runs.
+LLM output is non-deterministic, so exact attempt counts, findings, or model names can vary between runs.
 
 ## 3. API server tests
 
@@ -168,7 +168,7 @@ breaker_finished (status: hardened | no_findings | unverified_risk | unresolved)
 run_finished
 ```
 
-Every event includes `type`, `runId`, and `timestamp`. See `docs/architecture.md` and the in-app Docs page for full event fields. Heuristic warnings are not confirmed findings; when the heuristic flags a risk and the stricter retry still finds nothing, the run ends with `hardening: "unverified_risk"` and the exact message “Heuristic flagged a possible issue the attack tests did not confirm. Review manually.”
+Every event includes `type`, `runId`, and `timestamp`. See `docs/architecture.md` and the in-app Docs page for full event fields. Heuristic warnings are not confirmed findings; when the heuristic flags a risk and the stricter retry still finds nothing, the run ends with `hardening: "unverified_risk"` and the exact message “Heuristic flagged a possible issue the attack tests did not confirm. Review manually.” After the final contract re-scan, each warning keeps its original text and is marked `Addressed: the final contract no longer matches this pattern` or `Still flagged: review manually`.
 
 ### Saved runs and proof reports
 
@@ -229,7 +229,38 @@ testHash
 
 Keys are sorted alphabetically at every level and serialized with no whitespace.
 
-## 4. Frontend checks
+## 4. On-chain receipt (Arc Testnet)
+
+Registry: `0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB` on Arc Testnet (chain ID `5042002`). Explorer: https://explorer.testnet.arc.io/address/0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB.
+
+Run the registry tests:
+
+```bash
+npx hardhat test test/Registry.test.js
+```
+
+Expected: publish stores publisher, timestamp and contract hash; `ReportPublished` is emitted; duplicate publish reverts; unknown hash returns an empty receipt.
+
+Verify the saved demo receipt for report hash `51db37df891871dda4189350e0f0eeea6135f777ef9db00f205c28b2b19ddbb5`:
+
+```bash
+curl -s http://localhost:8787/api/runs/2026-12-16T09-11-24-207Z/report | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);console.log(r.reportHash)})'
+```
+
+The on-chain transaction is `0xe9fad2ce965d60f8bf66ee17c57b6b4a5cee1b96e28f2d559c82c32a75b9f16b` on Arc Testnet. The report page publish flow was tested with Rabby via EIP-6963. Manual checks for the publish flow:
+
+- No wallet installed: friendly empty state with install links.
+- Wrong network: one message and Add/switch button; no transaction sent.
+- Zero native USDC balance: faucet message and link.
+- `estimateGas` failure: friendly message.
+- Waiting for wallet confirmation with Cancel; 60s timeout shows Retry.
+- Pending state with transaction hash and explorer link; 90s timeout says still pending and links to the explorer.
+- Rejected, insufficient funds, wrong network, already published, and unknown errors map to human messages; technical details go to the console only.
+- `/app/verify` works read-only with no wallet and shows empty/error/found states.
+
+A receipt only proves that the exact report hash existed at that time from that wallet. It does not prove the contract is safe.
+
+## 5. Frontend checks
 
 Start the frontend in a second terminal:
 
@@ -266,25 +297,28 @@ Manual checks:
 - Server offline shows an error state with retry.
 - One-run-at-a-time 409 shows an in-app toast/inline message, never a browser `alert()`.
 
-## 5. Current verification status
+## 6. Current verification status
 
 Verified manually during development:
 
 - `npm run compile` and `npm test` pass with the sample tests and generated demo tests.
 - `npm run web:build` succeeds.
-- Seeded vulnerable-vault demo run:
-  - Main tests passed.
-  - Breaker found 2 reentrancy findings.
-  - Both findings fixed in round 2.
-  - Breaker round 1: 13 passed, 2 failed.
-  - Breaker round 2: 15 passed, 0 failed.
+- Seeded vulnerable-vault demo run `2026-12-16T11-11-55-008Z`:
+  - Main tests passed after 1 contract attempt.
+  - Breaker found 3 findings and fixed 3.
+  - Breaker round 1: 11 passed, 3 failed.
+  - Breaker round 2: 14 passed, 0 failed.
   - Hardening status: `hardened`.
+  - Total time: 32.25s.
 - Proof report endpoint returned a report for the saved demo run; `contractSha256` and `reportHash` recomputed correctly with the documented Node commands.
+- `docs/sample-report.json` is a real report for run `2026-12-16T09-11-24-207Z` and contains no API key, private key, or local file paths.
 - Report endpoint returned 404 for an unknown id and 409 while a run was active.
 - Server list marked a stale running log as `interrupted`.
-- `/`, `/docs`, `/app`, `/app/history`, `/app/runs/:id`, and `/app/runs/:id/report` served the SPA during local testing.
+- `/`, `/docs`, `/app`, `/app/history`, `/app/runs/:id`, `/app/runs/:id/report`, and `/app/verify` served the SPA during local testing.
+- `FixLoopRegistry` tests pass (`test/Registry.test.js`), including publish, duplicate revert, event emission, and unknown receipt.
+- The on-chain receipt for run `2026-12-16T09-11-24-207Z` was confirmed via Arc Testnet RPC: report hash `51db37df891871dda4189350e0f0eeea6135f777ef9db00f205c28b2b19ddbb5`, transaction `0xe9fad2ce965d60f8bf66ee17c57b6b4a5cee1b96e28f2d559c82c32a75b9f16b`.
 
-## 6. Known gaps
+## 7. Known gaps
 
 - There is no automated browser E2E suite (Playwright/Cypress) yet.
 - LLM behavior is non-deterministic; test counts and model names can vary.

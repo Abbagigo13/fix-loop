@@ -106,7 +106,11 @@ const SSE_EXAMPLE = `event: attempt_result
 data: {"type":"attempt_result","attempt":1,"contractAttempt":1,"countedAsContractAttempt":true,"maxAttempts":6,"compileOk":true,"passed":5,"failed":0,"success":true,"classification":"pass","stuck":false,"timeTakenMs":4770,"timeTakenSeconds":4.77,"error":"","model":"deepseek-v4p1-flash-1214-ultrafast","requestedModel":"nexus","runId":"2026-12-15T20-49-23-468Z","timestamp":"2026-12-15T20:49:36.612Z"}`;
 
 const ENV_EXAMPLE = `FIREWORKS_API_KEY=your_fireworks_api_key_here
-FIXLOOP_MODEL=nexus`;
+FIXLOOP_MODEL=nexus
+ARC_RPC_URL=
+DEPLOYER_PRIVATE_KEY=`;
+
+const WEB_ENV_EXAMPLE = `VITE_REGISTRY_ADDRESS=0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB`;
 
 function DocsSection({ id, eyebrow, title, children }) {
   return (
@@ -272,7 +276,9 @@ export default function DocsPage() {
                 <li>
                   Every finding records the attack name, what happened, whether it was fixed, and the
                   round number. Heuristic warnings are recorded separately as unconfirmed
-                  heuristic findings in the run log and proof report.
+                  heuristic findings in the run log and proof report. After the breaker phase ends,
+                  the final contract is re-scanned and each earlier warning keeps its original text
+                  and is marked Addressed or Still flagged.
                 </li>
               </ol>
             </DocsSection>
@@ -352,9 +358,21 @@ export default function DocsPage() {
                   <CodeBlock language="dotenv" code={ENV_EXAMPLE} />
                   <p>
                     <code>FIREWORKS_API_KEY</code> is required. <code>FIXLOOP_MODEL</code> is
-                    optional; if omitted, the engine falls back to <code>nexus</code>. Never commit{" "}
-                    <code>.env</code>; it is already listed in <code>.gitignore</code>.{" "}
-                    <code>.env.example</code> contains placeholders only.
+                    optional; if omitted, the engine falls back to <code>nexus</code>.{" "}
+                    <code>ARC_RPC_URL</code> and <code>DEPLOYER_PRIVATE_KEY</code> are only needed to
+                    deploy <code>FixLoopRegistry</code>; use a throwaway test wallet and never commit
+                    it. Never commit <code>.env</code>; it is already listed in{" "}
+                    <code>.gitignore</code>. <code>.env.example</code> contains placeholders only.
+                  </p>
+                </li>
+                <li>
+                  To enable the on-chain receipt UI, create <code>web/.env</code> (exactly at{" "}
+                  <code>web/.env</code>, not the root <code>.env</code>):
+                  <CodeBlock language="dotenv" code={WEB_ENV_EXAMPLE} />
+                  <p>
+                    Vite loads environment files from <code>web/</code>.{" "}
+                    <code>web/.env.example</code> contains an empty placeholder. Never commit{" "}
+                    <code>web/.env</code>.
                   </p>
                 </li>
                 <li>
@@ -411,7 +429,19 @@ export default function DocsPage() {
                 <code>stuck</code>), hardening badge (<code>hardened</code>,{" "}
                 <code>no_findings</code>, <code>unverified_risk</code>, <code>unresolved</code>),
                 attempts used, total time, test hash, model, and contract source with a copy button.
-                It always shows: “AI-assisted first draft. Not a security audit.”
+                Heuristic findings keep their original warning text and are marked Addressed or Still
+                flagged after the final contract re-scan. It always shows: “AI-assisted first draft.
+                Not a security audit.”
+              </p>
+              <h3>On-chain receipt</h3>
+              <p>
+                <code>FixLoopRegistry</code> is deployed on Arc Testnet (chain ID 5042002) at{" "}
+                <code>0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB</code>. The proof report page has a
+                Publish button that discovers wallets via EIP-6963 and uses the user's own wallet.
+                The server never holds a wallet key, and a receipt cannot be overwritten.{" "}
+                <Link to="/app/verify">/app/verify</Link> looks up any <code>reportHash</code>{" "}
+                read-only with no wallet. A receipt only proves that the exact report hash existed
+                at that time from that wallet; it does not prove the contract is safe.
               </p>
               <h3>History and saved runs</h3>
               <p>
@@ -545,6 +575,19 @@ export default function DocsPage() {
                   <code>nexus</code> router fallback. Set it in <code>.env</code>; see{" "}
                   <code>.env.example</code>.
                 </li>
+                <li>
+                  <code>ARC_RPC_URL</code> — only needed to deploy <code>FixLoopRegistry</code>.
+                  Arc Testnet RPC is <code>https://rpc.testnet.arc.io</code>.
+                </li>
+                <li>
+                  <code>DEPLOYER_PRIVATE_KEY</code> — only needed to deploy the registry. Use a
+                  throwaway test wallet, keep it in root <code>.env</code>, and never commit it.
+                </li>
+                <li>
+                  <code>VITE_REGISTRY_ADDRESS</code> — public registry address for the frontend. Must
+                  be in <code>web/.env</code> exactly at <code>web/.env</code>, not the root{" "}
+                  <code>.env</code>.
+                </li>
               </ul>
               <h3>Limits from the code</h3>
               <ul className="docs-list">
@@ -587,11 +630,19 @@ export default function DocsPage() {
                 A single active run is allowed. A second <code>POST /api/runs</code> returns HTTP 409
                 with the active run id. The frontend shows this as an in-app toast and inline message.
               </p>
+              <h3>On-chain receipt</h3>
+              <p>
+                The server never holds a wallet key; the user signs with their own wallet discovered
+                through EIP-6963. Receipts cannot be overwritten because <code>publish</code> reverts
+                if a report hash already exists. A receipt only proves that the exact report hash
+                existed at that time from that wallet. It does not prove the contract is safe.
+              </p>
               <h3>Not a security audit</h3>
               <div className="docs-callout">
                 FixLoop is an AI-assisted first draft. It cannot prove a contract is safe. Models can
-                miss bugs, the breaker pass is best-effort, and passing tests do not replace a
-                professional audit for anything holding real funds.
+                miss bugs, the breaker pass is best-effort, heuristic warnings are re-scanned on the
+                final contract and marked Addressed or Still flagged, and passing tests do not
+                replace a professional audit for anything holding real funds.
               </div>
             </DocsSection>
 

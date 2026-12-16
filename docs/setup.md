@@ -35,18 +35,29 @@ The root `package.json` and `web/package.json` are separate. `npm run web` runs 
 
 ## 2. Configure environment
 
-Create a `.env` file in the project root:
+Create `.env` in the project root:
 
 ```dotenv
 FIREWORKS_API_KEY=your_fireworks_api_key_here
 FIXLOOP_MODEL=nexus
+ARC_RPC_URL=
+DEPLOYER_PRIVATE_KEY=
 ```
 
 - `FIREWORKS_API_KEY` is required and is read on the server only.
 - `FIXLOOP_MODEL` is optional. If omitted, the engine falls back to `nexus`.
+- `ARC_RPC_URL` and `DEPLOYER_PRIVATE_KEY` are only needed if you deploy `FixLoopRegistry` yourself. Use a throwaway test wallet for `DEPLOYER_PRIVATE_KEY`, never commit it, and never paste it into chat.
 - Never commit `.env`. It is listed in `.gitignore`.
 - `.env.example` contains placeholders only and is safe to commit.
 - The frontend never asks for or receives the API key.
+
+To enable the on-chain receipt UI, create `web/.env`:
+
+```dotenv
+VITE_REGISTRY_ADDRESS=0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB
+```
+
+`web/.env` must be exactly at `web/.env`, not the root `.env`, because Vite loads environment files from `web/`. `web/.env.example` has an empty placeholder. Never commit `web/.env`.
 
 ## 3. Start the app
 
@@ -78,6 +89,7 @@ Routes:
 - `/app/history` — run history
 - `/app/runs/:id` — saved run
 - `/app/runs/:id/report` — proof report
+- `/app/verify` — read-only on-chain receipt lookup by reportHash
 
 ## 4. Useful commands
 
@@ -109,7 +121,20 @@ The same demo from the UI uses the server-side allowlisted id:
 
 The server maps `vulnerable-vault` to `examples/VulnerableVault.sol`; client-supplied paths are rejected.
 
-## 5. Verify the API
+## 5. Deploy FixLoopRegistry (optional)
+
+The deployed registry on Arc Testnet is `0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB` (chain ID `5042002`, explorer `https://explorer.testnet.arc.io/address/0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB`).
+
+To deploy your own copy, put `ARC_RPC_URL=https://rpc.testnet.arc.io` and a throwaway wallet's `DEPLOYER_PRIVATE_KEY` in root `.env`, fund that wallet with testnet USDC from `https://faucet.circle.com`, then run:
+
+```bash
+npm run compile
+node scripts/deploy-registry.js
+```
+
+The script prints the contract address and explorer link. Put the address in `web/.env` as `VITE_REGISTRY_ADDRESS=...` and restart `npm run web` if it is already running. The server never holds the deployer key.
+
+## 6. Verify the API
 
 List runs:
 
@@ -129,7 +154,15 @@ Stream events:
 curl -N http://localhost:8787/api/runs/<run-id>/events
 ```
 
-## 6. Troubleshooting
+## 7. Troubleshooting
+
+### Windows / Git Bash
+
+- Run installers and Nexus/OpenCode setup commands in **Git Bash**, matching the rest of this guide.
+- Restart the terminal after installing Node.js, Git, or other tools so PATH changes take effect.
+- `VITE_REGISTRY_ADDRESS` must be in `web/.env` exactly at `web/.env`, not the root `.env`.
+- Wallet network issues: use **Add / switch to Arc Testnet** in the app, or add it manually with Chain ID `5042002`, RPC `https://rpc.testnet.arc.io`, symbol `USDC`, and explorer `https://explorer.testnet.arc.io`.
+- If no wallet appears in the chooser, the wallet must support EIP-6963; install/update a compatible wallet and refresh.
 
 ### Port already in use
 
@@ -156,13 +189,18 @@ Generated tests are model output and can be brittle. Check the attempt timeline 
 
 Use Node.js 24. The project was built and tested with Hardhat 3.25, ethers 6, React 19, and Vite 8.
 
-## 7. Project files you should know
+## 8. Project files you should know
 
 - `src/engine.js` — core engine (`runFixLoop`)
 - `fixloop.js` — CLI wrapper
 - `server/server.js` — Express API, SSE, report endpoint
-- `web/` — landing, docs, dashboard, report
+- `scripts/deploy-registry.js` — deploys `FixLoopRegistry` to Arc Testnet
+- `contracts/FixLoopRegistry.sol` — on-chain report receipt registry
+- `test/Registry.test.js` — registry tests
+- `web/` — landing, docs, dashboard, report, verify page
+- `web/.env` — frontend registry address (`VITE_REGISTRY_ADDRESS`), never committed
 - `examples/VulnerableVault.sol` — intentionally vulnerable demo seed
 - `contracts/Generated.sol`, `test/Generated.test.js`, `test/Breaker.test.js` — generated per run
 - `runs/` — saved run JSON records (ignored by git)
 - `web/src/styles/tokens.css` — shared design tokens
+- `docs/sample-report.json` — real proof report for run `2026-12-16T09-11-24-207Z`

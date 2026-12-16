@@ -57,12 +57,21 @@ Never deploy it. The engine copies it into `contracts/Generated.sol` only when t
 - `reportCanonical` is returned so anyone can recompute `reportHash`.
 - This is a tamper-evident integrity check for the report content. It is **not** a digital signature, notarization, or proof that the contract is correct.
 
+## On-chain receipt (Arc Testnet)
+
+- `FixLoopRegistry` is deployed on Arc Testnet (chain ID `5042002`) at `0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB` (https://explorer.testnet.arc.io/address/0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB).
+- Publishing uses the user's own wallet discovered through EIP-6963. The server never holds a wallet key or signs for the user.
+- `publish` reverts if the same `reportHash` was already published, so receipts cannot be overwritten.
+- `/app/verify` reads receipts with a public read-only RPC endpoint and needs no wallet.
+- `DEPLOYER_PRIVATE_KEY` is only needed for deploying the registry. Use a throwaway test wallet, keep it in root `.env`, and never commit it. `VITE_REGISTRY_ADDRESS` is public and belongs in `web/.env` exactly at `web/.env`.
+- A receipt proves only that this exact report hash existed at that time from that wallet. It does **not** prove the contract is safe.
+
 ## LLM and prompt risks
 
 - Models can make mistakes, miss bugs, or write brittle tests.
 - Generated tests and contracts should be reviewed by a human.
 - The breaker pass is best-effort and limited to 3 rounds; an unresolved finding is reported honestly as `unresolved`.
-- A deterministic heuristic pre-check flags functions that appear to make an external call before updating state without a detected reentrancy guard. It is not a full analyzer. If the heuristic flags a risk but the breaker tests do not confirm it, hardening is `unverified_risk` and the exact warning is “Heuristic flagged a possible issue the attack tests did not confirm. Review manually.”
+- A deterministic heuristic pre-check flags functions that appear to make an external call before updating state without a detected reentrancy guard. It is not a full analyzer. If the heuristic flags a risk but the breaker tests do not confirm it, hardening is `unverified_risk` and the exact warning is “Heuristic flagged a possible issue the attack tests did not confirm. Review manually.” After the breaker phase, the final contract is re-scanned and earlier warnings are kept as history and marked Addressed or Still flagged.
 - The engine strips markdown code fences and constrains prompts, but it cannot guarantee model output is safe.
 - Prompt injection from a spec is possible in principle; treat generated output as untrusted code.
 

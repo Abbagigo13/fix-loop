@@ -65,6 +65,7 @@ Runs only after the main loop passes.
 5. For real findings, send the contract, both locked test files, and failing output to the model. The fix must pass both files.
 6. If the heuristic flagged a risk and a breaker round reports 0 findings, regenerate the breaker tests once with a stricter prompt naming the flagged function and re-lock them (old/new hash logged). If it still finds nothing, finish as `unverified_risk` instead of `no_findings`.
 7. Up to 3 breaker rounds. Hardening finishes as `hardened`, `no_findings`, `unverified_risk`, or `unresolved`.
+8. After the breaker phase ends, re-run `scanForReentrancyRisk` on the final contract source. Earlier heuristic warnings are preserved and marked `Addressed` (green) or `Still flagged` (amber) with their original warning text kept as history.
 
 A helper contract, `contracts/BreakerAttacker.sol`, provides a generic malicious receiver for reentrancy tests. It can be configured with a target, calldata payload, and max re-entry depth.
 
@@ -105,7 +106,8 @@ Routes:
 | `/app` | Dashboard |
 | `/app/history` | Run history |
 | `/app/runs/:id` | Saved run timeline/result |
-| `/app/runs/:id/report` | Printable proof report |
+| `/app/runs/:id/report` | Printable proof report and on-chain publish panel |
+| `/app/verify` | Read-only on-chain receipt lookup by reportHash |
 
 Key modules:
 
@@ -114,11 +116,26 @@ Key modules:
 - `web/src/pages/LandingPage.jsx` — public landing page
 - `web/src/pages/DocsPage.jsx` — docs with sticky “On this page” TOC
 - `web/src/pages/ReportPage.jsx` — proof report, download/print/copy, verification commands
+- `web/src/pages/VerifyPage.jsx` — read-only receipt lookup on Arc Testnet
+- `web/src/components/OnChainReceiptPanel.jsx` — publish receipt flow, timeouts, error mapping
+- `web/src/components/ConnectWalletModal.jsx` — EIP-6963 wallet chooser modal
+- `web/src/hooks/useWalletConnection.js` — EIP-6963 discovery and provider-scoped connection
+- `web/src/config/arc.js` — Arc Testnet details, registry address, ABI, explorer helpers
 - `web/src/utils/runData.js` — event-to-timeline reducer
 - `web/src/api.js` — API client
 - `web/src/styles/tokens.css` — design tokens
 - `web/src/styles/app.css` — dashboard/report-adjacent shell styles
 - `web/src/styles/marketing.css` — landing, docs, report, and print styles
+
+### 4. On-chain receipt (Arc Testnet)
+
+`FixLoopRegistry` is deployed at `0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB` on Arc Testnet (chain ID `5042002`). Explorer: https://explorer.testnet.arc.io/address/0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB.
+
+- The report page discovers wallets via EIP-6963 and uses the user's own wallet to call `publish(bytes32 reportHash, bytes32 contractHash)`.
+- The server never holds a wallet key.
+- `publish` reverts if the `reportHash` was already published, so a receipt cannot be overwritten.
+- `/app/verify` uses a read-only RPC provider and needs no wallet.
+- A receipt proves only that this exact report hash existed at that time from that wallet. It does not prove the contract is safe.
 
 ## Event system
 
@@ -158,9 +175,9 @@ Saved at `runs/<runId>.json`. Key fields:
 - `maxAttempts`, `maxTestRegenerations`
 - `testFile`, `initialTestHash`, `testHash`
 - `contractFile`, `contractSource`
-- `status`, `result`, `hardening`, `heuristicWarnings`, `attemptsUsed`, `totalTimeMs`, `totalTimeSeconds`
+- `status`, `result`, `hardening`, `heuristicWarnings`, `finalHeuristicWarnings`, `attemptsUsed`, `totalTimeMs`, `totalTimeSeconds`
 - `tests_regenerated`, `attempts`
-- `breaker`: status, rounds, hashes, re-locks, `heuristicWarnings`, `heuristicRegenerationUsed`, findings, runs
+- `breaker`: status, rounds, hashes, re-locks, `heuristicWarnings` (with `status`, `addressed`, `resolution`), `finalHeuristicWarnings`, `heuristicRegenerationUsed`, findings, runs
 - `events`
 
 ## Proof report canonicalization
@@ -173,7 +190,7 @@ Saved at `runs/<runId>.json`. Key fields:
 - locked test hash, initial hash, all re-locks
 - breaker test hash and re-locks
 - attempts, breaker rounds, findings
-- separate `heuristicFindings` from the deterministic pre-check (labelled heuristic, not confirmed)
+- separate `heuristicFindings` from the deterministic pre-check (labelled heuristic, not confirmed, marked `addressed` or `still_flagged` after the final contract re-scan)
 - final contract source and `contractSha256`
 - `reportCanonical` and `reportHash`
 

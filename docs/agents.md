@@ -47,28 +47,33 @@ node fixloop.js "spec" --seed examples/VulnerableVault.sol
   - `GET /api/runs/:id/events` (SSE)
   - `GET /api/runs/:id/report` (normalized proof report + `reportHash`)
 - `web/` — Vite + React 19 + React Router 7 frontend.
-  - Routes: `/`, `/docs`, `/app`, `/app/history`, `/app/runs/:id`, `/app/runs/:id/report`.
+  - Routes: `/`, `/docs`, `/app`, `/app/history`, `/app/runs/:id`, `/app/runs/:id/report`, `/app/verify`.
   - Design tokens: `web/src/styles/tokens.css`.
   - Dashboard shell: `web/src/pages/DashboardApp.jsx`.
   - Report page: `web/src/pages/ReportPage.jsx`.
+  - Verify page: `web/src/pages/VerifyPage.jsx`.
+  - Wallet publish flow: `web/src/components/OnChainReceiptPanel.jsx`, `ConnectWalletModal.jsx`, `web/src/hooks/useWalletConnection.js`, `web/src/config/arc.js`.
   - Landing/docs: `web/src/pages/LandingPage.jsx`, `web/src/pages/DocsPage.jsx`.
-- `contracts/` — `Counter.sol` sample, `Generated.sol` generated, `BreakerAttacker.sol` helper.
+- `contracts/` — `Counter.sol` sample, `Generated.sol` generated, `BreakerAttacker.sol` helper, `FixLoopRegistry.sol` on-chain receipt registry.
+- `scripts/deploy-registry.js` — deploys `FixLoopRegistry` to Arc Testnet from root `.env`.
 - `examples/VulnerableVault.sol` — intentionally vulnerable demo seed.
-- `test/` — `Counter.js` sample, `Generated.test.js`, `Breaker.test.js`.
+- `test/` — `Counter.js` sample, `Registry.test.js`, `Generated.test.js`, `Breaker.test.js`.
 - `runs/` — saved JSON run records (ignored by git).
+- `docs/sample-report.json` — real proof report for run `2026-12-16T09-11-24-207Z`.
 
 ## Non-negotiable rules
 
-1. **Never commit `.env` or secrets.** `.env` is ignored. `.env.example` may contain placeholders only.
+1. **Never commit `.env` or `web/.env` or secrets.** Both are ignored. `.env.example` and `web/.env.example` may contain placeholders only. `DEPLOYER_PRIVATE_KEY` is only for deploying the registry and should use a throwaway test wallet.
 2. **The Fireworks key stays server-side.** Never send it to the browser, log it, or include it in events/responses.
-3. **Do not weaken tests to make a contract pass.** Locked test rules must stay intact.
-4. **Only the engine may re-lock tests.** Contract repair prompts must only return contract source.
-5. **Do not accept client file paths.** The server allowlists the exact demo id `vulnerable-vault` → `examples/VulnerableVault.sol`. Reject `seedContract`, `seed`, `seedFile`, `path`, `file`, `contractPath`.
-6. **Keep one run at a time.** Return 409 if a run is active.
-7. **Do not invent metrics, customers, logos, testimonials, or partners.** Use real run numbers only.
-8. **Always show the disclaimer:** “AI-assisted first draft. Not a security audit.”
-9. **No browser `alert()`.** Use in-app toasts.
-10. **Respect reduced motion** in CSS and keep mobile layouts real, not squeezed desktop.
+3. **The server never holds a wallet key.** On-chain receipts are signed by the user's own wallet via EIP-6963. Do not use `window.ethereum` directly.
+4. **Do not weaken tests to make a contract pass.** Locked test rules must stay intact.
+5. **Only the engine may re-lock tests.** Contract repair prompts must only return contract source.
+6. **Do not accept client file paths.** The server allowlists the exact demo id `vulnerable-vault` → `examples/VulnerableVault.sol`. Reject `seedContract`, `seed`, `seedFile`, `path`, `file`, `contractPath`.
+7. **Keep one run at a time.** Return 409 if a run is active.
+8. **Do not invent metrics, customers, logos, testimonials, or partners.** Use real run numbers only.
+9. **Always show the disclaimer:** “AI-assisted first draft. Not a security audit.”
+10. **No browser `alert()`.** Use in-app toasts.
+11. **Respect reduced motion** in CSS and keep mobile layouts real, not squeezed desktop.
 
 ## Engine behavior details
 
@@ -83,7 +88,9 @@ node fixloop.js "spec" --seed examples/VulnerableVault.sol
 - Hardening statuses: `hardened`, `no_findings`, `unverified_risk`, `unresolved`; `not_run` if the main loop fails.
 - Before breaker tests are generated, `scanForReentrancyRisk` runs a deterministic heuristic scan (external call before state update without a detected reentrancy guard). This is a heuristic, not a full analyzer. Heuristic warnings are recorded separately and never treated as confirmed findings.
 - If the heuristic flags a risk and a breaker round reports 0 findings, the engine regenerates the breaker tests once with a stricter prompt naming the flagged function. If it still finds nothing, hardening is `unverified_risk` instead of `no_findings`.
-- Run logs include `events`, `attempts`, `breaker`, `contractSource`, `hardening`, `heuristicWarnings`, `result`, `attemptsUsed`, `totalTimeSeconds`.
+- After the breaker phase ends, the final contract is re-scanned. Earlier heuristic warnings keep their original text and are marked `addressed` (green) or `still_flagged` (amber).
+- Run logs include `events`, `attempts`, `breaker`, `contractSource`, `hardening`, `heuristicWarnings`, `finalHeuristicWarnings`, `result`, `attemptsUsed`, `totalTimeSeconds`.
+- On-chain receipt: `FixLoopRegistry` is at `0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB` on Arc Testnet (chain ID `5042002`). A receipt proves only that the report hash existed at that time from that wallet; it does not prove the contract is safe. `reportHash` and contract SHA-256 are converted to bytes32 before publishing.
 
 ## Report canonicalization
 
