@@ -60,6 +60,8 @@ function iconForItem(item) {
       return RefreshCw;
     case "breaker_phase":
       return ShieldAlert;
+    case "heuristic":
+      return ShieldAlert;
     case "breaker_finished":
       return ShieldCheck;
     case "breaker_tests":
@@ -86,6 +88,9 @@ function resultBadge(result) {
 function hardeningBadge(hardening) {
   if (hardening === "hardened") return { label: "hardened", className: "badge-success" };
   if (hardening === "no_findings") return { label: "no_findings", className: "badge-info" };
+  if (hardening === "unverified_risk") {
+    return { label: "unverified_risk", className: "badge-warning" };
+  }
   if (hardening === "unresolved") return { label: "unresolved", className: "badge-danger" };
   return { label: hardening || "not_run", className: "" };
 }
@@ -199,6 +204,34 @@ function TimelineBody({ item }) {
           Regeneration {item.regeneration} re-locked the test file.
         </div>
         <HashPair oldHash={item.oldHash} newHash={item.newHash} />
+      </>
+    );
+  }
+
+  if (item.kind === "heuristic") {
+    return (
+      <>
+        <div className="timeline-sub">
+          Heuristic pre-check only — not a confirmed attack. Review manually.
+        </div>
+        <div className="heuristic-warning-list">
+          {(item.warnings || []).map((warning, index) => (
+            <div key={index} className="finding-card">
+              <div className="finding-top">
+                <div className="finding-name">{warning.functionName}</div>
+                <span className="badge badge-warning">heuristic</span>
+              </div>
+              <div className="finding-what">{warning.reason}</div>
+              <div className="timeline-details">
+                {warning.entryPoints?.length ? (
+                  <span className="badge">entry: {warning.entryPoints.join(", ")}</span>
+                ) : null}
+                {warning.line ? <span className="badge">line {warning.line}</span> : null}
+                <span className="badge badge-warning">not confirmed</span>
+              </div>
+            </div>
+          ))}
+        </div>
       </>
     );
   }
@@ -499,6 +532,15 @@ export default function RunView({
             <div className="inline-alert" style={{ marginTop: 14 }}>
               <Info size={16} aria-hidden="true" />
               <span>{view.message}</span>
+            </div>
+          ) : null}
+
+          {hardening === "unverified_risk" ? (
+            <div className="inline-alert is-warning" style={{ marginTop: 14 }}>
+              <AlertTriangle size={16} aria-hidden="true" />
+              <span>
+                Heuristic flagged a possible issue the attack tests did not confirm. Review manually.
+              </span>
             </div>
           ) : null}
 

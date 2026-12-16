@@ -3,6 +3,14 @@ pragma solidity ^0.8.28;
 
 contract VulnerableVault {
     mapping(address => uint256) public balances;
+    bool private locked;
+
+    modifier nonReentrant() {
+        require(!locked, "reentrant");
+        locked = true;
+        _;
+        locked = false;
+    }
 
     function deposit() external payable {
         require(msg.value > 0, "zero deposit");
@@ -13,11 +21,11 @@ contract VulnerableVault {
         return balances[user];
     }
 
-    function withdraw() external {
+    function withdraw() external nonReentrant {
         _withdraw(balances[msg.sender]);
     }
 
-    function withdraw(uint256 amount) external {
+    function withdraw(uint256 amount) external nonReentrant {
         _withdraw(amount);
     }
 

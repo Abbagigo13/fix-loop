@@ -12,6 +12,8 @@ const FALLBACK_MODEL = "nexus";
 const MAX_ATTEMPTS = 6;
 const MAX_REGENERATIONS = 2;
 const MAX_BREAKER_ROUNDS = 3;
+const UNVERIFIED_RISK_MESSAGE =
+  "Heuristic flagged a possible issue the attack tests did not confirm. Review manually.";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const testPath = path.join(projectRoot, "test", "Generated.test.js");
@@ -162,6 +164,68 @@ Requirements:
 - The tests are locked and must never be changed, weakened, or worked around.`;
 }
 
+function buildHeuristicGuidance(warnings, contractName, stricter = false) {
+  if (!warnings || warnings.length === 0) return "";
+
+  const lines = [];
+  lines.push("Deterministic heuristic pre-check (NOT a full analyzer):");
+  for (const warning of warnings) {
+    const entryPoints =
+      Array.isArray(warning.entryPoints) && warning.entryPoints.length > 0
+        ? warning.entryPoints.map((entry) => `\`${entry}\``).join(", ")
+        : "no direct public/external entry point detected";
+    lines.push(
+      `- Possible reentrancy risk in function \`${warning.functionName}\` (callable via ${entryPoints}).`
+    );
+    lines.push(`  Reason: ${warning.reason}`);
+    lines.push(
+      `  You MUST add an attack test that uses a malicious receiver contract to re-enter \`${warning.functionName}\` through ${entryPoints}.`
+    );
+    lines.push("  Explicit sequence:");
+    lines.push(
+      "  1. The attacker contract deposits into the contract so the attacker contract itself has a balance."
+    );
+    lines.push("  2. The attacker contract calls the vulnerable function.");
+    lines.push("  3. The attacker contract's receive() re-enters the vulnerable function.");
+  }
+
+  if (stricter) {
+    lines.push("");
+    lines.push(
+      "STRICTER RETRY: The previous breaker tests passed with 0 findings, but the heuristic still flags the risk above. Rewrite the breaker tests with a dedicated malicious receiver test that follows the exact sequence. Do not omit it."
+    );
+  }
+
+  lines.push("");
+  lines.push(
+    `Verified Hardhat 3 example using the provided attacker contract contracts/BreakerAttacker.sol (adapt constructor args, function names, and amounts to ${contractName}):`
+  );
+  lines.push("```javascript");
+  lines.push("const { ethers, networkHelpers } = await network.getOrCreate();");
+  lines.push("const [owner] = await ethers.getSigners();");
+  lines.push(`const target = await ethers.deployContract("${contractName}", []);`);
+  lines.push("await target.waitForDeployment();");
+  lines.push('const attacker = await ethers.deployContract("BreakerAttacker", []);');
+  lines.push("await attacker.waitForDeployment();");
+  lines.push("const targetAddress = await target.getAddress();");
+  lines.push(
+    'await attacker.configure(targetAddress, target.interface.encodeFunctionData("deposit()"), 0);'
+  );
+  lines.push('await attacker.attack({ value: ethers.parseEther("1") });');
+  lines.push("await attacker.configure(");
+  lines.push("  targetAddress,");
+  lines.push(
+    '  target.interface.encodeFunctionData("withdraw(uint256)", [ethers.parseEther("1")]),'
+  );
+  lines.push("  5");
+  lines.push(");");
+  lines.push("await attacker.attack();");
+  lines.push("// Assert other users' funds were not drained and the invariant still holds.");
+  lines.push("```");
+
+  return lines.join("\n");
+}
+
 function stripCodeFences(text) {
   const fenced = text.match(/```[a-zA-Z0-9_+-]*\s*\r?\n([\s\S]*?)```/);
   if (fenced) {
@@ -289,6 +353,220 @@ function normalizeErrorOutput(text) {
     .replace(/\(\d+(?:\.\d+)?(?:ms|s)\)/g, "(TIME)")
     .replace(/\r\n/g, "\n")
     .trim();
+}
+
+// Heuristic reentrancy pre-check.
+// This is a small pattern-based heuristic, NOT a full static analyzer. It does not
+// understand inheritance, modifiers, assembly, or multi-hop interprocedural flows.
+function stripCommentsAndStrings(source) {
+  let output = "";
+  let index = 0;
+  while (index < source.length) {
+    const current = source[index];
+    const next = source[index + 1];
+    if (current === "/" && next === "/") {
+      while (index < source.length && source[index] !== "\n") {
+        output += " ";
+        index += 1;
+      }
+      continue;
+    }
+    if (current === "/" && next === "*") {
+      output += "  ";
+      index += 2;
+      while (index < source.length && !(source[index] === "*" && source[index + 1] === "/")) {
+        output += source[index] === "\n" ? "\n" : " ";
+        index += 1;
+      }
+      if (index < source.length) {
+        output += "  ";
+        index += 2;
+      }
+      continue;
+    }
+    if (current === '"' || current === "'") {
+      const quote = current;
+      output += " ";
+      index += 1;
+      while (index < source.length) {
+        if (source[index] === "\\") {
+          output += "  ";
+          index += 2;
+          continue;
+        }
+        if (source[index] === quote) {
+          output += " ";
+          index += 1;
+          break;
+        }
+        output += source[index] === "\n" ? "\n" : " ";
+        index += 1;
+      }
+      continue;
+    }
+    output += current;
+    index += 1;
+  }
+  return output;
+}
+
+function extractSolidityFunctions(cleanSource) {
+  const functions = [];
+  const functionRegex = /\bfunction\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*([^{]*)\{/g;
+  let match;
+  while ((match = functionRegex.exec(cleanSource)) !== null) {
+    const bodyStart = functionRegex.lastIndex;
+    let depth = 1;
+    let cursor = bodyStart;
+    while (cursor < cleanSource.length && depth > 0) {
+      if (cleanSource[cursor] === "{") depth += 1;
+      else if (cleanSource[cursor] === "}") depth -= 1;
+      cursor += 1;
+    }
+    const bodyEnd = depth === 0 ? cursor - 1 : cleanSource.length;
+    functions.push({
+      name: match[1],
+      params: match[2],
+      modifiers: match[3] || "",
+      body: cleanSource.slice(bodyStart, bodyEnd),
+      bodyStart,
+      bodyEnd,
+      line: cleanSource.slice(0, match.index).split("\n").length,
+    });
+  }
+  return functions;
+}
+
+function collectStateVariables(cleanSource, functions) {
+  let contractLevel = cleanSource;
+  for (const fn of functions) {
+    const start = Math.max(0, fn.bodyStart - 1);
+    const end = Math.min(contractLevel.length, fn.bodyEnd + 1);
+    contractLevel =
+      contractLevel.slice(0, start) +
+      " ".repeat(Math.max(0, end - start)) +
+      contractLevel.slice(end);
+  }
+
+  const stateVars = new Set();
+  const declarationRegex =
+    /\b(?:mapping\s*\([^;]*\)|uint\d*|int\d*|address(?:\s+payable)?|bool|bytes\d*|string|bytes|[A-Z][A-Za-z0-9_]*)\s+(?:(?:public|private|internal|constant|immutable|override|virtual|transient)\s+)*([A-Za-z_]\w*)\s*(?:=|;)/g;
+  let match;
+  while ((match = declarationRegex.exec(contractLevel)) !== null) {
+    stateVars.add(match[1]);
+  }
+  return stateVars;
+}
+
+function collectLocalVariables(params, body) {
+  const locals = new Set();
+  for (const param of params.split(",")) {
+    const cleaned = param
+      .replace(/\b(?:memory|calldata|storage|indexed)\b/g, " ")
+      .trim();
+    const nameMatch = cleaned.match(/([A-Za-z_]\w*)\s*$/);
+    if (nameMatch) locals.add(nameMatch[1]);
+  }
+  const localRegex =
+    /\b(?:uint\d*|int\d*|address(?:\s+payable)?|bool|bytes\d*|string|bytes|[A-Z][A-Za-z0-9_]*)\s+(?:memory\s+|calldata\s+|storage\s+)?([A-Za-z_]\w*)\s*(?:=|;)/g;
+  let match;
+  while ((match = localRegex.exec(body)) !== null) {
+    locals.add(match[1]);
+  }
+  return locals;
+}
+
+function findExternalCalls(body) {
+  const calls = [];
+  const patterns = [
+    /\.(?:call|transfer|send)\s*(?:\{[^}]*\}\s*)?\(/g,
+    /\b[A-Z][A-Za-z0-9_]*\s*\([^;{}]*\)\s*\.\s*[A-Za-z_]\w*\s*\(/g,
+  ];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(body)) !== null) {
+      calls.push({ index: match.index, end: pattern.lastIndex, text: match[0].trim() });
+    }
+  }
+  calls.sort((a, b) => a.index - b.index);
+  return calls;
+}
+
+function findStateUpdateAfter(body, fromIndex, stateVars, locals) {
+  const updateRegex =
+    /\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)?(?:\.[A-Za-z_]\w*\s*)?(?:\+\+|--|\+=|-=|\*=|\/=|=)(?!=)/g;
+  updateRegex.lastIndex = fromIndex;
+  let match;
+  while ((match = updateRegex.exec(body)) !== null) {
+    if (stateVars.has(match[1]) && !locals.has(match[1])) {
+      return { name: match[1], index: match.index, text: match[0].trim() };
+    }
+  }
+  return null;
+}
+
+function hasReentrancyGuard(fn) {
+  return /\b(?:nonReentrant|noReentrant|reentrancyGuard|ReentrancyGuard|nonReentrantCall|mutex|locked)\b/i.test(
+    `${fn.modifiers} ${fn.body}`
+  );
+}
+
+function formatFunctionSignature(fn) {
+  const params = fn.params.replace(/\s+/g, " ").trim();
+  return `${fn.name}(${params})`;
+}
+
+function findEntryPoints(functions, target) {
+  const entryPoints = [];
+  if (/\b(?:public|external)\b/.test(target.modifiers)) {
+    entryPoints.push(formatFunctionSignature(target));
+  }
+  const callPattern = new RegExp(`\\b${target.name}\\s*\\(`);
+  for (const fn of functions) {
+    if (fn === target) continue;
+    if (!/\b(?:public|external)\b/.test(fn.modifiers)) continue;
+    if (callPattern.test(fn.body)) {
+      entryPoints.push(formatFunctionSignature(fn));
+    }
+  }
+  return [...new Set(entryPoints)];
+}
+
+export function scanForReentrancyRisk(source) {
+  const cleanSource = stripCommentsAndStrings(source);
+  const functions = extractSolidityFunctions(cleanSource);
+  const stateVars = collectStateVariables(cleanSource, functions);
+  const warnings = [];
+  const seen = new Set();
+
+  for (const fn of functions) {
+    if (hasReentrancyGuard(fn)) continue;
+    const locals = collectLocalVariables(fn.params, fn.body);
+    const calls = findExternalCalls(fn.body);
+    if (calls.length === 0) continue;
+
+    for (const call of calls) {
+      const update = findStateUpdateAfter(fn.body, call.end, stateVars, locals);
+      if (!update) continue;
+
+      const key = `${fn.name}:${call.text}:${update.name}`;
+      if (seen.has(key)) break;
+      seen.add(key);
+      warnings.push({
+        functionName: fn.name,
+        entryPoints: findEntryPoints(functions, fn),
+        reason: `External call (${call.text}) appears before state update (${update.name}) and no reentrancy guard was detected.`,
+        call: call.text,
+        stateUpdate: update.name,
+        line: fn.line,
+        heuristic: true,
+        confirmed: false,
+      });
+      break;
+    }
+  }
+
+  return warnings;
 }
 
 function classifyFailure(errorText) {
@@ -487,6 +765,8 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
   let breakerStatus = "not_run";
   let breakerMessage = "";
   let hardening = "not_run";
+  let heuristicWarnings = [];
+  let heuristicRegenerationUsed = false;
 
   const attempts = [];
   const testsRegenerated = [];
@@ -532,6 +812,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       status,
       result: currentResult(),
       hardening,
+      heuristicWarnings,
       attemptsUsed: contractAttempt,
       totalTimeMs,
       totalTimeSeconds: Number((totalTimeMs / 1000).toFixed(2)),
@@ -547,6 +828,8 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
         testHash: breakerTestHash,
         maxTestRegenerations: MAX_REGENERATIONS,
         tests_regenerated: breakerTestsRegenerated,
+        heuristicWarnings,
+        heuristicRegenerationUsed,
         findings: breakerFindings,
         runs: breakerRuns,
         message: breakerMessage,
@@ -585,19 +868,41 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
     contractSource,
     previousTest,
     errorText,
-    regeneration,
+    mode = "initial",
+    stricterHeuristic = false,
   }) => {
-    const userContent =
-      regeneration > 0
-        ? `The previous breaker test file has a test-code bug (TypeError, ReferenceError, or SyntaxError in the test file itself), not a contract vulnerability.\n\n` +
-          `Spec:\n${spec}\n\n` +
-          `Contract under test (contracts/Generated.sol):\n\`\`\`solidity\n${contractSource}\`\`\`\n\n` +
-          `Previous breaker test file (test/Breaker.test.js):\n\`\`\`javascript\n${previousTest}\`\`\`\n\n` +
-          `Exact error output:\n${errorText}\n\n` +
-          "Rewrite the complete breaker test file for Hardhat 3 so the test-code error is fixed. Preserve the same attack coverage. Return only the complete corrected test file."
-        : `Spec:\n${spec}\n\n` +
-          `Contract under test (contracts/Generated.sol):\n\`\`\`solidity\n${contractSource}\`\`\`\n\n` +
-          "Write the locked breaker test file now.";
+    const heuristicGuidance = buildHeuristicGuidance(
+      heuristicWarnings,
+      contractName,
+      stricterHeuristic
+    );
+    const heuristicBlock = heuristicGuidance ? `\n\n${heuristicGuidance}` : "";
+
+    let userContent;
+    if (mode === "broken_test") {
+      userContent =
+        `The previous breaker test file has a test-code bug (TypeError, ReferenceError, or SyntaxError in the test file itself), not a contract vulnerability.\n\n` +
+        `Spec:\n${spec}\n\n` +
+        `Contract under test (contracts/Generated.sol):\n\`\`\`solidity\n${contractSource}\`\`\`\n\n` +
+        `Previous breaker test file (test/Breaker.test.js):\n\`\`\`javascript\n${previousTest}\`\`\`\n\n` +
+        `Exact error output:\n${errorText}` +
+        heuristicBlock +
+        "\n\nRewrite the complete breaker test file for Hardhat 3 so the test-code error is fixed. Preserve the same attack coverage. Return only the complete corrected test file.";
+    } else if (mode === "heuristic_stricter") {
+      userContent =
+        `The previous breaker tests passed with 0 findings, but the deterministic heuristic pre-check still flags a possible reentrancy risk. Rewrite the complete breaker test file with a dedicated malicious receiver test that follows the exact sequence below.\n\n` +
+        `Spec:\n${spec}\n\n` +
+        `Contract under test (contracts/Generated.sol):\n\`\`\`solidity\n${contractSource}\`\`\`\n\n` +
+        `Previous breaker test file (test/Breaker.test.js):\n\`\`\`javascript\n${previousTest}\`\`\`\n\n` +
+        `${heuristicGuidance}\n\n` +
+        "Return only the complete corrected test file.";
+    } else {
+      userContent =
+        `Spec:\n${spec}\n\n` +
+        `Contract under test (contracts/Generated.sol):\n\`\`\`solidity\n${contractSource}\`\`\`\n\n` +
+        heuristicBlock +
+        "\n\nWrite the locked breaker test file now.";
+    }
 
     const reply = await chat(
       [
@@ -620,9 +925,13 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
     hardening = "unresolved";
     breakerMessage = "";
     breakerRoundCount = 0;
+    heuristicRegenerationUsed = false;
 
     const openFindings = new Map();
     let findingCounter = 0;
+
+    let contractSource = await readFile(contractPath, "utf8");
+    heuristicWarnings = scanForReentrancyRisk(contractSource);
 
     emit({
       type: "breaker_started",
@@ -630,11 +939,14 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       maxTestRegenerations: MAX_REGENERATIONS,
       testFile: "test/Breaker.test.js",
       model: activeModel,
+      heuristicWarnings,
     });
     await writeRunLog();
 
-    let contractSource = await readFile(contractPath, "utf8");
-    const initialBreaker = await generateBreakerTestFile({ contractSource, regeneration: 0 });
+    const initialBreaker = await generateBreakerTestFile({
+      contractSource,
+      mode: "initial",
+    });
     activeModel = initialBreaker.resolvedModel || activeModel;
     breakerTestSource = initialBreaker.source;
     breakerTestHash = initialBreaker.hash;
@@ -792,7 +1104,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
           contractSource,
           previousTest: breakerTestSource,
           errorText,
-          regeneration: breakerRegenerationCount,
+          mode: "broken_test",
         });
         const regenDurationMs = Date.now() - regenStarted;
         activeModel = regen.resolvedModel || activeModel;
@@ -801,6 +1113,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
 
         breakerTestsRegenerated.push({
           regeneration: breakerRegenerationCount,
+          reason: "broken_test",
           oldHash,
           newHash: breakerTestHash,
           errorText,
@@ -816,6 +1129,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
           oldHash,
           relocked: true,
           regeneration: breakerRegenerationCount,
+          reason: "broken_test",
           maxTestRegenerations: MAX_REGENERATIONS,
           testFile: "test/Breaker.test.js",
           model: activeModel,
@@ -928,6 +1242,65 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       }
 
       if (passed) {
+        if (heuristicWarnings.length > 0 && breakerFindings.length === 0) {
+          if (!heuristicRegenerationUsed && round < MAX_BREAKER_ROUNDS) {
+            heuristicRegenerationUsed = true;
+            const oldHash = breakerTestHash;
+            const regenStarted = Date.now();
+            const regen = await generateBreakerTestFile({
+              contractSource,
+              previousTest: breakerTestSource,
+              errorText: "",
+              mode: "heuristic_stricter",
+              stricterHeuristic: true,
+            });
+            const regenDurationMs = Date.now() - regenStarted;
+            activeModel = regen.resolvedModel || activeModel;
+            breakerTestSource = regen.source;
+            breakerTestHash = regen.hash;
+
+            breakerTestsRegenerated.push({
+              regeneration: null,
+              reason: "heuristic_zero_findings",
+              heuristicRegeneration: 1,
+              oldHash,
+              newHash: breakerTestHash,
+              errorText: "",
+              timeTakenMs: regenDurationMs,
+              timeTakenSeconds: Number((regenDurationMs / 1000).toFixed(2)),
+              model: activeModel,
+              requestedModel: model,
+              heuristicWarnings,
+            });
+
+            emit({
+              type: "breaker_tests_generated",
+              hash: breakerTestHash,
+              oldHash,
+              relocked: true,
+              regeneration: null,
+              reason: "heuristic_zero_findings",
+              heuristicRegeneration: 1,
+              maxTestRegenerations: MAX_REGENERATIONS,
+              testFile: "test/Breaker.test.js",
+              model: activeModel,
+              requestedModel: model,
+              heuristicWarnings,
+              timeTakenMs: regenDurationMs,
+              timeTakenSeconds: Number((regenDurationMs / 1000).toFixed(2)),
+            });
+            await writeRunLog();
+            continue;
+          }
+
+          breakerStatus = "unverified_risk";
+          hardening = "unverified_risk";
+          breakerMessage = UNVERIFIED_RISK_MESSAGE;
+          stop = true;
+          await writeRunLog();
+          break;
+        }
+
         breakerStatus = breakerFindings.length > 0 ? "hardened" : "no_findings";
         hardening = breakerStatus;
         breakerMessage =
@@ -1003,6 +1376,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       findings: breakerFindings.length,
       fixedFindings: breakerFindings.filter((finding) => finding.fixed).length,
       unresolvedFindings: breakerFindings.filter((finding) => !finding.fixed).length,
+      heuristicWarnings,
       message: breakerMessage,
       model: activeModel,
     });
@@ -1313,6 +1687,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       status,
       message,
       hardening,
+      heuristicWarnings,
       testHash,
       contractSource: contractSourceSnapshot,
       attemptsUsed: contractAttempt,
@@ -1331,6 +1706,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       status,
       message,
       hardening,
+      heuristicWarnings,
       testHash,
       contractSource: contractSourceSnapshot,
       attemptsUsed: contractAttempt,
@@ -1354,6 +1730,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
         message: `fixloop error: ${error.message}`,
         error: error.message,
         hardening,
+        heuristicWarnings,
         testHash,
         contractSource: contractSourceSnapshot,
         attemptsUsed: contractAttempt,

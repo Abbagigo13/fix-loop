@@ -352,6 +352,19 @@ export function buildRunView(events, running = false) {
         break;
       }
       case "breaker_started": {
+        const heuristic = Array.isArray(event.heuristicWarnings)
+          ? event.heuristicWarnings
+          : [];
+        if (heuristic.length > 0) {
+          items.push({
+            id: "heuristic-precheck",
+            kind: "heuristic",
+            title: "Heuristic pre-check flagged a possible reentrancy risk",
+            status: "warning",
+            warnings: heuristic,
+            timestamp: event.timestamp,
+          });
+        }
         breakerPhaseItem = {
           id: "breaker-phase",
           kind: "breaker_phase",
@@ -445,17 +458,24 @@ export function buildRunView(events, running = false) {
       }
       case "breaker_finished": {
         hardening = event.status || hardening;
+        const finishedStatus =
+          event.status === "unresolved"
+            ? "danger"
+            : event.status === "unverified_risk"
+              ? "warning"
+              : "done";
         if (breakerPhaseItem) {
-          breakerPhaseItem.status = event.status === "unresolved" ? "danger" : "done";
+          breakerPhaseItem.status = finishedStatus;
         }
         items.push({
           id: "breaker-finished",
           kind: "breaker_finished",
           title: `Breaker finished: ${event.status}`,
-          status: event.status === "unresolved" ? "danger" : "done",
+          status: finishedStatus,
           findings: event.findings,
           fixedFindings: event.fixedFindings,
           unresolvedFindings: event.unresolvedFindings,
+          heuristicWarnings: event.heuristicWarnings,
           message: event.message,
           model: event.model,
           timestamp: event.timestamp,

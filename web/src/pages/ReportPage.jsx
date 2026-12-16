@@ -37,6 +37,7 @@ function resultBadge(result) {
 function hardeningBadge(hardening) {
   if (hardening === "hardened") return "badge-success";
   if (hardening === "no_findings") return "badge-info";
+  if (hardening === "unverified_risk") return "badge-warning";
   if (hardening === "unresolved") return "badge-danger";
   return "";
 }
@@ -229,6 +230,15 @@ export default function ReportPage({ runId, onToast }) {
           <ShieldAlert size={18} aria-hidden="true" />
           <span>AI-assisted first draft. Not a security audit.</span>
         </div>
+
+        {report.hardening === "unverified_risk" ? (
+          <div className="inline-alert is-warning" style={{ marginTop: 14 }}>
+            <AlertTriangle size={16} aria-hidden="true" />
+            <span>
+              Heuristic flagged a possible issue the attack tests did not confirm. Review manually.
+            </span>
+          </div>
+        ) : null}
 
         <div className="report-meta">
           <span className="hash-pill" title={report.runId}>
@@ -526,6 +536,43 @@ export default function ReportPage({ runId, onToast }) {
               ))}
             </tbody>
           </table>
+        )}
+      </section>
+
+      <section className="report-section">
+        <div className="report-section-head">
+          <div>
+            <div className="card-kicker">Heuristic</div>
+            <h2>Heuristic findings</h2>
+          </div>
+          <span className="badge badge-warning">heuristic · not confirmed</span>
+        </div>
+
+        <p className="report-muted">
+          Static pre-check only — not a full analyzer and not a confirmed attack. Review manually.
+        </p>
+
+        {(report.heuristicFindings || []).length === 0 ? (
+          <p className="report-muted">No heuristic reentrancy warnings recorded for this run.</p>
+        ) : (
+          <div className="heuristic-warning-list">
+            {report.heuristicFindings.map((warning, index) => (
+              <div key={warning.id ?? index} className="finding-card">
+                <div className="finding-top">
+                  <div className="finding-name">{warning.functionName}</div>
+                  <span className="badge badge-warning">heuristic</span>
+                </div>
+                <div className="finding-what">{warning.reason}</div>
+                <div className="timeline-details">
+                  {warning.entryPoints?.length ? (
+                    <span className="badge">entry: {warning.entryPoints.join(", ")}</span>
+                  ) : null}
+                  {warning.line ? <span className="badge">line {warning.line}</span> : null}
+                  <span className="badge badge-warning">not confirmed</span>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
       </section>
 

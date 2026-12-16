@@ -80,8 +80,10 @@ node fixloop.js "spec" --seed examples/VulnerableVault.sol
 - Assertion failures and unexpected reverts are contract failures or real findings.
 - Stuck detection: normalized error output repeating on two consecutive attempts stops the run as `stuck`.
 - Breaker findings record: `id`, `attack`, `source` (normalized to `Breaker.test.js` for breaker tests), `whatHappened`, `fixed`, `round`, `fixedRound`.
-- Hardening statuses: `hardened`, `no_findings`, `unresolved`; `not_run` if the main loop fails.
-- Run logs include `events`, `attempts`, `breaker`, `contractSource`, `hardening`, `result`, `attemptsUsed`, `totalTimeSeconds`.
+- Hardening statuses: `hardened`, `no_findings`, `unverified_risk`, `unresolved`; `not_run` if the main loop fails.
+- Before breaker tests are generated, `scanForReentrancyRisk` runs a deterministic heuristic scan (external call before state update without a detected reentrancy guard). This is a heuristic, not a full analyzer. Heuristic warnings are recorded separately and never treated as confirmed findings.
+- If the heuristic flags a risk and a breaker round reports 0 findings, the engine regenerates the breaker tests once with a stricter prompt naming the flagged function. If it still finds nothing, hardening is `unverified_risk` instead of `no_findings`.
+- Run logs include `events`, `attempts`, `breaker`, `contractSource`, `hardening`, `heuristicWarnings`, `result`, `attemptsUsed`, `totalTimeSeconds`.
 
 ## Report canonicalization
 

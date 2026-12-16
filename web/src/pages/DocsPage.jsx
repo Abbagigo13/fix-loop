@@ -68,12 +68,13 @@ const EVENT_TYPES = [
   },
   {
     name: "breaker_started",
-    fields: "maxRounds, maxTestRegenerations, testFile, model",
+    fields:
+      "maxRounds, maxTestRegenerations, testFile, model, heuristicWarnings (heuristic pre-check warnings)",
   },
   {
     name: "breaker_tests_generated",
     fields:
-      "hash, testFile, model, regeneration; on re-lock also oldHash, relocked, maxTestRegenerations, requestedModel, error, timeTakenMs, timeTakenSeconds",
+      "hash, testFile, model, regeneration; on re-lock also oldHash, relocked, reason, maxTestRegenerations, requestedModel, error, timeTakenMs, timeTakenSeconds",
   },
   {
     name: "breaker_result",
@@ -92,7 +93,7 @@ const EVENT_TYPES = [
   {
     name: "breaker_finished",
     fields:
-      "status (hardened | unresolved | no_findings), rounds, maxRounds, findings, fixedFindings, unresolvedFindings, message, model",
+      "status (hardened | unresolved | no_findings | unverified_risk), rounds, maxRounds, findings, fixedFindings, unresolvedFindings, heuristicWarnings, message, model",
   },
   {
     name: "run_finished",
@@ -240,9 +241,15 @@ export default function DocsPage() {
               <h3>Breaker phase</h3>
               <ol className="docs-list">
                 <li>
+                  Before model-written attacks, a small deterministic heuristic scans the contract
+                  for a function that makes an external call before updating state without a detected
+                  reentrancy guard. It is a heuristic, not a full analyzer.
+                </li>
+                <li>
                   After the main loop passes, a model writes <code>test/Breaker.test.js</code> from
                   the spec and the current contract. The file is hashed and locked the same way, with
-                  up to 2 broken-test regenerations.
+                  up to 2 broken-test regenerations. If the heuristic flagged a function, the prompt
+                  names it and requires an attacker-contract test that re-enters it.
                 </li>
                 <li>
                   The engine runs the original locked tests and the breaker tests together.
@@ -254,9 +261,18 @@ export default function DocsPage() {
                   The fix must pass both locked test files. There are at most 3 breaker rounds.
                 </li>
                 <li>
-                  The breaker finishes as <code>hardened</code>, <code>no_findings</code>, or{" "}
-                  <code>unresolved</code>. Every finding records the attack name, what happened,
-                  whether it was fixed, and the round number.
+                  The breaker finishes as <code>hardened</code>, <code>no_findings</code>,{" "}
+                  <code>unverified_risk</code>, or <code>unresolved</code>. If the heuristic flagged
+                  a risk and a breaker round reports 0 findings, the engine regenerates the breaker
+                  tests once with a stricter prompt naming the flagged function. If the stricter
+                  tests still find nothing, hardening is <code>unverified_risk</code> instead of{" "}
+                  <code>no_findings</code>: “Heuristic flagged a possible issue the attack tests did
+                  not confirm. Review manually.”
+                </li>
+                <li>
+                  Every finding records the attack name, what happened, whether it was fixed, and the
+                  round number. Heuristic warnings are recorded separately as unconfirmed
+                  heuristic findings in the run log and proof report.
                 </li>
               </ol>
             </DocsSection>
@@ -393,9 +409,9 @@ export default function DocsPage() {
               <p>
                 Shows the result badge (<code>passed</code>, <code>failed</code>, or{" "}
                 <code>stuck</code>), hardening badge (<code>hardened</code>,{" "}
-                <code>no_findings</code>, <code>unresolved</code>), attempts used, total time, test
-                hash, model, and contract source with a copy button. It always shows: “AI-assisted
-                first draft. Not a security audit.”
+                <code>no_findings</code>, <code>unverified_risk</code>, <code>unresolved</code>),
+                attempts used, total time, test hash, model, and contract source with a copy button.
+                It always shows: “AI-assisted first draft. Not a security audit.”
               </p>
               <h3>History and saved runs</h3>
               <p>

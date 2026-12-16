@@ -62,6 +62,7 @@ Never deploy it. The engine copies it into `contracts/Generated.sol` only when t
 - Models can make mistakes, miss bugs, or write brittle tests.
 - Generated tests and contracts should be reviewed by a human.
 - The breaker pass is best-effort and limited to 3 rounds; an unresolved finding is reported honestly as `unresolved`.
+- A deterministic heuristic pre-check flags functions that appear to make an external call before updating state without a detected reentrancy guard. It is not a full analyzer. If the heuristic flags a risk but the breaker tests do not confirm it, hardening is `unverified_risk` and the exact warning is “Heuristic flagged a possible issue the attack tests did not confirm. Review manually.”
 - The engine strips markdown code fences and constrains prompts, but it cannot guarantee model output is safe.
 - Prompt injection from a spec is possible in principle; treat generated output as untrusted code.
 

@@ -55,14 +55,16 @@ It emits structured events to `onEvent`. The CLI and server both consume those e
 
 Runs only after the main loop passes.
 
-1. Generate `test/Breaker.test.js` from the spec and contract source. Hash and lock it.
-2. Run the original locked tests and breaker tests together:
+1. Run a deterministic heuristic pre-check (`scanForReentrancyRisk`) for functions that make an external call before updating state without a detected reentrancy guard. This is a heuristic, not a full analyzer. If it flags a function, the breaker prompt must name that function and require an attacker-contract test that re-enters it.
+2. Generate `test/Breaker.test.js` from the spec and contract source. Hash and lock it.
+3. Run the original locked tests and breaker tests together:
    - `hardhat test test/Generated.test.js test/Breaker.test.js --no-compile`
-3. Classify failures:
+4. Classify failures:
    - Broken breaker tests are regenerated/re-locked with the same rule (max 2 regenerations, not counted as rounds).
    - Real findings are assertion failures or unexpected reverts.
-4. For real findings, send the contract, both locked test files, and failing output to the model. The fix must pass both files.
-5. Up to 3 breaker rounds. Hardening finishes as `hardened`, `no_findings`, or `unresolved`.
+5. For real findings, send the contract, both locked test files, and failing output to the model. The fix must pass both files.
+6. If the heuristic flagged a risk and a breaker round reports 0 findings, regenerate the breaker tests once with a stricter prompt naming the flagged function and re-lock them (old/new hash logged). If it still finds nothing, finish as `unverified_risk` instead of `no_findings`.
+7. Up to 3 breaker rounds. Hardening finishes as `hardened`, `no_findings`, `unverified_risk`, or `unresolved`.
 
 A helper contract, `contracts/BreakerAttacker.sol`, provides a generic malicious receiver for reentrancy tests. It can be configured with a target, calldata payload, and max re-entry depth.
 
@@ -143,6 +145,8 @@ Event types:
 - `breaker_finished`
 - `run_finished`
 
+`breaker_finished` and `run_finished` can report hardening status `unverified_risk` when the heuristic pre-check flagged a risk but the breaker tests did not confirm it. `breaker_started` and `breaker_finished` carry `heuristicWarnings`; these are heuristic warnings, not confirmed findings.
+
 The dashboard consumes these events via `EventSource`. For late joiners, the server replays buffered events; for finished runs, it replays saved events and closes. Active streams receive a `: ping` comment every 15 seconds.
 
 ## Run record
@@ -154,9 +158,9 @@ Saved at `runs/<runId>.json`. Key fields:
 - `maxAttempts`, `maxTestRegenerations`
 - `testFile`, `initialTestHash`, `testHash`
 - `contractFile`, `contractSource`
-- `status`, `result`, `hardening`, `attemptsUsed`, `totalTimeMs`, `totalTimeSeconds`
+- `status`, `result`, `hardening`, `heuristicWarnings`, `attemptsUsed`, `totalTimeMs`, `totalTimeSeconds`
 - `tests_regenerated`, `attempts`
-- `breaker`: status, rounds, hashes, re-locks, findings, runs
+- `breaker`: status, rounds, hashes, re-locks, `heuristicWarnings`, `heuristicRegenerationUsed`, findings, runs
 - `events`
 
 ## Proof report canonicalization
@@ -169,6 +173,7 @@ Saved at `runs/<runId>.json`. Key fields:
 - locked test hash, initial hash, all re-locks
 - breaker test hash and re-locks
 - attempts, breaker rounds, findings
+- separate `heuristicFindings` from the deterministic pre-check (labelled heuristic, not confirmed)
 - final contract source and `contractSha256`
 - `reportCanonical` and `reportHash`
 

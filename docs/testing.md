@@ -63,7 +63,7 @@ What the engine does:
 5. On failure, sends the contract and error output back to the model for a corrected contract only.
 6. If the test file itself has a `TypeError`, `ReferenceError`, or `SyntaxError`, treats it as a broken test and regenerates/re-locks it (max 2 regenerations, not counted as contract attempts).
 7. Stops early as `stuck` if the same normalized error repeats on two consecutive attempts.
-8. After the main loop passes, runs the breaker phase (max 3 rounds) against `test/Breaker.test.js`.
+8. After the main loop passes, runs a deterministic heuristic reentrancy pre-check, then the breaker phase (max 3 rounds) against `test/Breaker.test.js`. If the heuristic flags a risk and a breaker round reports 0 findings, the engine regenerates the breaker tests once with a stricter prompt. If it still finds nothing, hardening becomes `unverified_risk`.
 9. Saves the run record to `runs/<runId>.json`.
 
 The CLI prints a readable summary, including the breaker phase and hardening status.
@@ -156,18 +156,19 @@ attempt_result
 tests_relocked (if a broken test was regenerated)
 attempt_started
 attempt_result
-breaker_started
+breaker_started (includes heuristicWarnings)
 breaker_tests_generated
+breaker_tests_generated (re-lock with reason: heuristic_zero_findings if heuristic flagged a risk and 0 findings)
 breaker_result
 finding_detected (one or more)
 contract_generated (breaker_fix)
 breaker_result
 finding_fixed (one or more)
-breaker_finished
+breaker_finished (status: hardened | no_findings | unverified_risk | unresolved)
 run_finished
 ```
 
-Every event includes `type`, `runId`, and `timestamp`. See `docs/architecture.md` and the in-app Docs page for full event fields.
+Every event includes `type`, `runId`, and `timestamp`. See `docs/architecture.md` and the in-app Docs page for full event fields. Heuristic warnings are not confirmed findings; when the heuristic flags a risk and the stricter retry still finds nothing, the run ends with `hardening: "unverified_risk"` and the exact message “Heuristic flagged a possible issue the attack tests did not confirm. Review manually.”
 
 ### Saved runs and proof reports
 
@@ -287,7 +288,7 @@ Verified manually during development:
 
 - There is no automated browser E2E suite (Playwright/Cypress) yet.
 - LLM behavior is non-deterministic; test counts and model names can vary.
-- The breaker pass is best-effort and can miss bugs.
+- The breaker pass is best-effort and can miss bugs. The deterministic reentrancy pre-check is a small heuristic, not a full static analyzer; its warnings are recorded separately and `unverified_risk` means manual review is still needed.
 - Generated tests can be brittle if the model writes exact timestamp or gas-sensitive assertions; the prompts include guidance, but model output still varies.
 - `npm audit` reports transitive advisories in the Hardhat/tooling dependency tree; review before production use.
 - Nothing here replaces a professional security audit.

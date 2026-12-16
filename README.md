@@ -44,6 +44,7 @@ It is **not** for production deployment, multi-user hosting, or replacing a prof
 - Broken-test detection and re-locking (max 2 regenerations per test file)
 - Stuck detection when the same normalized error repeats
 - Breaker pass (max 3 rounds) with combined original + breaker tests
+- Deterministic heuristic reentrancy pre-check; unconfirmed heuristic risks finish as `unverified_risk` instead of `no_findings`
 - Findings tracking with attack name, test file, what happened, fixed state, and rounds
 - Run logs saved under `runs/<runId>.json`
 - Express API with SSE live events, one-run-at-a-time locking, rate limiting, and CORS for localhost only
@@ -219,5 +220,5 @@ fixloop/
 - One run at a time; concurrent starts return HTTP 409.
 - Locked test hashes are verified before every attempt; contract repair prompts only return contract source.
 - `reportHash` is a tamper-evident hash for the report content, not a signature or proof of correctness.
-- Models can miss bugs. The breaker pass is best-effort. FixLoop is not a security audit and cannot prove a contract is safe.
+- Models can miss bugs. The breaker pass is best-effort, and the reentrancy pre-check is a heuristic, not a full analyzer. `unverified_risk` means manual review is needed. FixLoop is not a security audit and cannot prove a contract is safe.
 - `npm audit` reports transitive advisories in the Hardhat/tooling dependency tree; review before any production use.

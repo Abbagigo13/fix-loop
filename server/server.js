@@ -206,6 +206,22 @@ function buildReport(record, fallbackId) {
 
   const findingsCount = findings.length;
   const findingsFixedCount = findings.filter((finding) => finding.fixed).length;
+  const heuristicSource = Array.isArray(record.heuristicWarnings)
+    ? record.heuristicWarnings
+    : Array.isArray(breaker.heuristicWarnings)
+      ? breaker.heuristicWarnings
+      : [];
+  const heuristicFindings = heuristicSource.map((warning, index) => ({
+    id: index + 1,
+    functionName: warning.functionName ?? "",
+    entryPoints: Array.isArray(warning.entryPoints) ? warning.entryPoints : [],
+    reason: warning.reason ?? "",
+    call: warning.call ?? "",
+    stateUpdate: warning.stateUpdate ?? "",
+    line: warning.line ?? null,
+    heuristic: true,
+    confirmed: false,
+  }));
   const contractSource = record.contractSource || "";
   const contractSha256 = sha256Hex(contractSource);
 
@@ -249,6 +265,7 @@ function buildReport(record, fallbackId) {
     findings,
     findingsCount,
     findingsFixedCount,
+    heuristicFindings,
     contractSource,
     contractSha256,
     reportCanonical,
