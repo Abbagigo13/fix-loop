@@ -88,10 +88,23 @@ async function listRuns() {
                 .toFixed(2)
             )
           : 0);
+      const recordId = record.runId || id;
+      const hasFinishedEvent =
+        Array.isArray(record.events) &&
+        record.events.some((event) => event.type === "run_finished");
+      const isActive = Boolean(activeRun && activeRun.id === recordId);
+      let result = record.result ?? record.status ?? "unknown";
+      if (
+        (result === "running" || record.status === "running") &&
+        !isActive &&
+        !hasFinishedEvent
+      ) {
+        result = "interrupted";
+      }
       list.push({
-        id: record.runId || id,
+        id: recordId,
         spec: record.spec ?? "",
-        result: record.result ?? record.status ?? "unknown",
+        result,
         attempts,
         time,
       });

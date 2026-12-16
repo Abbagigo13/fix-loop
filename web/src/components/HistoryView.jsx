@@ -9,9 +9,20 @@ import { formatDuration } from "../utils/format.js";
 
 function resultClass(result) {
   if (result === "passed") return "badge-success";
-  if (result === "stuck") return "badge-warning";
+  if (result === "stuck" || result === "interrupted" || result === "running") {
+    return "badge-warning";
+  }
   if (result === "failed") return "badge-danger";
   return "";
+}
+
+function resultLabel(result) {
+  if (result === "interrupted") return "Interrupted";
+  if (result === "running") return "Running";
+  if (result === "passed") return "Passed";
+  if (result === "failed") return "Failed";
+  if (result === "stuck") return "Stuck";
+  return result || "unknown";
 }
 
 function SkeletonGrid() {
@@ -93,7 +104,9 @@ export default function HistoryView({ runs, loading, error, onRetry, onOpenRun }
               onClick={() => onOpenRun(run.id)}
             >
               <div className="history-card-top">
-                <span className={`badge ${resultClass(run.result)}`}>{run.result}</span>
+                <span className={`badge ${resultClass(run.result)}`}>
+                  {resultLabel(run.result)}
+                </span>
                 <span className="history-id">{run.id}</span>
               </div>
               <p className="history-spec">{run.spec}</p>

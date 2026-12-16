@@ -59,6 +59,8 @@ function iconForItem(item) {
       return RefreshCw;
     case "breaker_phase":
       return ShieldAlert;
+    case "breaker_finished":
+      return ShieldCheck;
     case "breaker_tests":
       return ShieldCheck;
     case "breaker_round":
@@ -200,7 +202,7 @@ function TimelineBody({ item }) {
     );
   }
 
-  if (item.kind === "breaker_phase") {
+  if (item.kind === "breaker_phase" || item.kind === "breaker_finished") {
     return (
       <>
         <div className="timeline-sub">

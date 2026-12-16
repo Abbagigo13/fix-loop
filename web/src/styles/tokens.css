@@ -66,8 +66,20 @@
   --transition-base: 220ms ease;
   --transition-slow: 380ms cubic-bezier(0.22, 1, 0.36, 1);
 
+  --light-bg: #f4ebe2;
+  --light-bg-2: #efe2d6;
+  --light-text: #21120d;
+  --light-muted: #6f5b51;
+  --light-dim: #8c766a;
+  --light-border: rgba(33, 18, 13, 0.12);
+  --light-card: #fbf6f1;
+  --light-card-hover: #fffaf5;
+  --light-accent: #e9471b;
+  --light-accent-soft: rgba(233, 71, 27, 0.1);
+
   --sidebar-width: 252px;
   --content-max: 1360px;
+  --nav-height: 68px;
 }
 
 *,

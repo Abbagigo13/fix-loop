@@ -1,13 +1,31 @@
-import { BookOpen, History, LayoutDashboard, ShieldCheck } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
+import {
+  BookOpen,
+  History,
+  Home,
+  LayoutDashboard,
+  ShieldCheck,
+} from "lucide-react";
 
 const NAV_ITEMS = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "history", label: "History", icon: History },
-  { id: "docs", label: "Docs", icon: BookOpen },
+  { id: "home", label: "Home", to: "/", icon: Home },
+  { id: "dashboard", label: "Dashboard", to: "/app", icon: LayoutDashboard },
+  { id: "history", label: "History", to: "/app/history", icon: History },
+  { id: "docs", label: "Docs", to: "/docs", icon: BookOpen },
 ];
 
-export default function Sidebar({ view, onNavigate, serverOnline }) {
-  const activeView = view === "saved" ? "history" : view;
+function isItemActive(id, pathname) {
+  if (id === "home") return pathname === "/";
+  if (id === "dashboard") return pathname === "/app" || pathname === "/app/";
+  if (id === "history") {
+    return pathname.startsWith("/app/history") || pathname.startsWith("/app/runs");
+  }
+  if (id === "docs") return pathname === "/docs" || pathname.startsWith("/docs/");
+  return false;
+}
+
+export default function Sidebar({ serverOnline }) {
+  const { pathname } = useLocation();
   const statusClass =
     serverOnline === true ? "is-online" : serverOnline === false ? "is-offline" : "";
   const statusLabel =
@@ -19,7 +37,7 @@ export default function Sidebar({ view, onNavigate, serverOnline }) {
 
   return (
     <aside className="sidebar">
-      <div className="brand">
+      <Link to="/" className="brand" aria-label="FixLoop home">
         <div className="brand-mark" aria-hidden="true">
           <ShieldCheck size={20} />
         </div>
@@ -27,22 +45,22 @@ export default function Sidebar({ view, onNavigate, serverOnline }) {
           <div className="brand-name">FixLoop</div>
           <div className="brand-sub">Contract hardening</div>
         </div>
-      </div>
+      </Link>
 
       <nav className="nav" aria-label="Main navigation">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
+          const active = isItemActive(item.id, pathname);
           return (
-            <button
+            <Link
               key={item.id}
-              type="button"
-              className={`nav-item ${activeView === item.id ? "is-active" : ""}`}
-              onClick={() => onNavigate(item.id)}
-              aria-current={activeView === item.id ? "page" : undefined}
+              to={item.to}
+              className={`nav-item ${active ? "is-active" : ""}`}
+              aria-current={active ? "page" : undefined}
             >
               <Icon size={18} />
               <span>{item.label}</span>
-            </button>
+            </Link>
           );
         })}
       </nav>

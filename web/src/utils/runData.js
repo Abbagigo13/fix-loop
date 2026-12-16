@@ -1,3 +1,10 @@
+function normalizeFindingSource(source, attack) {
+  const attackText = String(attack || "");
+  if (/\bBreaker\b/i.test(attackText)) return "Breaker.test.js";
+  if (!source || source === "unknown") return "Breaker.test.js";
+  return source;
+}
+
 function contractItemTitle(event) {
   if (event.reason === "seed") return "Seed contract loaded";
   if (event.reason === "initial") return "Contract generated";
@@ -160,7 +167,7 @@ export function eventsFromRecord(record) {
         timestamp: startedAt,
         findingId: finding.id,
         attack: finding.attack,
-        source: finding.source,
+        source: normalizeFindingSource(finding.source, finding.attack),
         whatHappened: finding.whatHappened,
         error: finding.error,
         round: finding.round,
@@ -173,7 +180,7 @@ export function eventsFromRecord(record) {
           timestamp: startedAt,
           findingId: finding.id,
           attack: finding.attack,
-          source: finding.source,
+          source: normalizeFindingSource(finding.source, finding.attack),
           round: finding.fixedRound ?? finding.round,
           detectedRound: finding.round,
           model: breaker.model || record.model,
@@ -397,7 +404,7 @@ export function buildRunView(events, running = false) {
           title: "Finding detected",
           status: "warning",
           attack: event.attack,
-          source: event.source,
+          source: normalizeFindingSource(event.source, event.attack),
           whatHappened: event.whatHappened,
           error: event.error,
           round: event.round,
@@ -419,7 +426,7 @@ export function buildRunView(events, running = false) {
             title: "Finding fixed",
             status: "done",
             attack: event.attack,
-            source: event.source,
+            source: normalizeFindingSource(event.source, event.attack),
             round: event.detectedRound ?? event.round,
             fixed: true,
             timestamp: event.timestamp,
@@ -436,23 +443,21 @@ export function buildRunView(events, running = false) {
       }
       case "breaker_finished": {
         hardening = event.status || hardening;
-        if (!breakerPhaseItem) {
-          breakerPhaseItem = {
-            id: "breaker-phase",
-            kind: "breaker_phase",
-            title: `Breaker finished: ${event.status}`,
-            status: event.status === "unresolved" ? "danger" : "done",
-            timestamp: event.timestamp,
-          };
-          items.push(breakerPhaseItem);
+        if (breakerPhaseItem) {
+          breakerPhaseItem.status = event.status === "unresolved" ? "danger" : "done";
         }
-        breakerPhaseItem.title = `Breaker finished: ${event.status}`;
-        breakerPhaseItem.status = event.status === "unresolved" ? "danger" : "done";
-        breakerPhaseItem.findings = event.findings;
-        breakerPhaseItem.fixedFindings = event.fixedFindings;
-        breakerPhaseItem.unresolvedFindings = event.unresolvedFindings;
-        breakerPhaseItem.message = event.message;
-        breakerPhaseItem.timestamp = event.timestamp;
+        items.push({
+          id: "breaker-finished",
+          kind: "breaker_finished",
+          title: `Breaker finished: ${event.status}`,
+          status: event.status === "unresolved" ? "danger" : "done",
+          findings: event.findings,
+          fixedFindings: event.fixedFindings,
+          unresolvedFindings: event.unresolvedFindings,
+          message: event.message,
+          model: event.model,
+          timestamp: event.timestamp,
+        });
         break;
       }
       case "run_finished": {
