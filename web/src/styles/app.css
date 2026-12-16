@@ -374,6 +374,7 @@
   border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 600;
+  text-decoration: none;
   cursor: pointer;
   transition:
     transform var(--transition-fast),
@@ -923,10 +924,30 @@
 
 .history-card {
   width: 100%;
-  padding: var(--space-5);
+  overflow: hidden;
   text-align: left;
   color: inherit;
+}
+
+.history-card-main {
+  display: block;
+  width: 100%;
+  padding: var(--space-5);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
   cursor: pointer;
+}
+
+.history-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 var(--space-5) var(--space-5);
+}
+
+.history-card-actions .btn {
+  width: auto;
 }
 
 .history-card-top {

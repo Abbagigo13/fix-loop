@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFile, readdir } from "node:fs/promises";
@@ -47,6 +48,215 @@ let activeRun = null;
 
 function isValidRunId(id) {
   return typeof id === "string" && /^[0-9A-Za-z._-]+$/.test(id);
+}
+
+function sha256Hex(text) {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function canonicalStringify(value) {
+  if (value === undefined) return "null";
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalStringify(item)).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    const keys = Object.keys(value).sort();
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${canonicalStringify(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function basenameOnly(value) {
+  if (!value) return null;
+  const parts = String(value).split(/[\\/]/);
+  return parts[parts.length - 1] || null;
+}
+
+function normalizeFindingSource(source, attack) {
+  const attackText = String(attack || "");
+  if (/\bBreaker\b/i.test(attackText) || /\battack tests\b/i.test(attackText)) {
+    return "Breaker.test.js";
+  }
+  if (!source || source === "unknown") return "Breaker.test.js";
+  return basenameOnly(source) || "Breaker.test.js";
+}
+
+function buildReport(record, fallbackId) {
+  const runId = record.runId || fallbackId;
+  const spec = record.spec || "";
+  const seeded = Boolean(record.seeded);
+  const seedName = seeded ? basenameOnly(record.seedFile) : null;
+  const attemptsRaw = Array.isArray(record.attempts) ? record.attempts : [];
+  const attemptsUsed =
+    record.attemptsUsed ??
+    attemptsRaw.filter((attempt) => attempt.countedAsContractAttempt !== false).length;
+  const totalTimeSeconds =
+    record.totalTimeSeconds ??
+    Number(
+      attemptsRaw
+        .reduce((sum, attempt) => sum + (attempt.timeTakenSeconds || 0), 0)
+        .toFixed(2)
+    );
+  const totalTimeMs = record.totalTimeMs ?? Math.round(totalTimeSeconds * 1000);
+  const startedAt = record.startedAt || null;
+  const events = Array.isArray(record.events) ? record.events : [];
+  const finishedEvent = [...events].reverse().find((event) => event.type === "run_finished");
+  let result = record.result ?? record.status ?? "unknown";
+  if (result === "running" && !finishedEvent) result = "interrupted";
+  let finishedAt = finishedEvent?.timestamp || null;
+  if (!finishedAt && startedAt && result !== "interrupted" && totalTimeMs > 0) {
+    const startMs = Date.parse(startedAt);
+    if (!Number.isNaN(startMs)) finishedAt = new Date(startMs + totalTimeMs).toISOString();
+  }
+  const hardening = record.hardening ?? record.breaker?.status ?? "not_run";
+
+  const modelsUsed = new Set();
+  for (const event of events) {
+    if (event.type !== "run_started" && typeof event.model === "string" && event.model) {
+      modelsUsed.add(event.model);
+    }
+  }
+  for (const attempt of attemptsRaw) {
+    if (typeof attempt.model === "string" && attempt.model) modelsUsed.add(attempt.model);
+  }
+  if (record.model) modelsUsed.add(record.model);
+
+  const models = {
+    requested: record.requestedModel || record.model || null,
+    resolved: record.model || null,
+    used: [...modelsUsed],
+  };
+
+  const testHash = record.testHash || null;
+  const initialTestHash = record.initialTestHash || null;
+  const testRelocks = (Array.isArray(record.tests_regenerated)
+    ? record.tests_regenerated
+    : []
+  ).map((regen) => ({
+    regeneration: regen.regeneration ?? null,
+    oldHash: regen.oldHash ?? null,
+    newHash: regen.newHash ?? null,
+    model: regen.model ?? null,
+    timeTakenSeconds: regen.timeTakenSeconds ?? null,
+  }));
+
+  const breaker = record.breaker || {};
+  const breakerTestHash = breaker.testHash || null;
+  const breakerInitialTestHash = breaker.initialTestHash || null;
+  const breakerTestRelocks = (Array.isArray(breaker.tests_regenerated)
+    ? breaker.tests_regenerated
+    : []
+  ).map((regen) => ({
+    regeneration: regen.regeneration ?? null,
+    oldHash: regen.oldHash ?? null,
+    newHash: regen.newHash ?? null,
+    model: regen.model ?? null,
+    timeTakenSeconds: regen.timeTakenSeconds ?? null,
+  }));
+
+  const attempts = attemptsRaw.map((attempt, index) => {
+    const passed = attempt.testsPassed ?? 0;
+    const failed = attempt.testsFailed ?? 0;
+    const compileOk = Boolean(attempt.compileOk);
+    return {
+      attempt: attempt.attempt ?? index + 1,
+      contractAttempt: attempt.contractAttempt ?? null,
+      countedAsContractAttempt: attempt.countedAsContractAttempt !== false,
+      compileOk,
+      passed,
+      failed,
+      classification:
+        attempt.classification ??
+        (compileOk && failed === 0 && passed > 0 ? "pass" : "contract_failure"),
+      success: compileOk && failed === 0 && passed > 0,
+      stuck: Boolean(attempt.stuck),
+      timeTakenMs: attempt.timeTakenMs ?? null,
+      timeTakenSeconds: attempt.timeTakenSeconds ?? null,
+      model: attempt.model ?? null,
+    };
+  });
+
+  const breakerRounds = (Array.isArray(breaker.runs) ? breaker.runs : [])
+    .filter((run) => run.counted !== false && run.round != null)
+    .map((run) => ({
+      round: run.round,
+      compileOk: Boolean(run.compileOk),
+      passed: run.testsPassed ?? 0,
+      failed: run.testsFailed ?? 0,
+      findingsCount: run.findingsCount ?? 0,
+      timeTakenMs: run.timeTakenMs ?? null,
+      timeTakenSeconds: run.timeTakenSeconds ?? null,
+    }));
+
+  const findings = (Array.isArray(breaker.findings) ? breaker.findings : []).map(
+    (finding) => ({
+      id: finding.id ?? null,
+      attack: finding.attack ?? "",
+      testFile: normalizeFindingSource(finding.source, finding.attack),
+      whatHappened: finding.whatHappened ?? "",
+      fixed: Boolean(finding.fixed),
+      round: finding.round ?? finding.detectedRound ?? null,
+      detectedRound: finding.detectedRound ?? finding.round ?? null,
+      fixedRound: finding.fixedRound ?? null,
+      classification: finding.classification ?? "real_finding",
+    })
+  );
+
+  const findingsCount = findings.length;
+  const findingsFixedCount = findings.filter((finding) => finding.fixed).length;
+  const contractSource = record.contractSource || "";
+  const contractSha256 = sha256Hex(contractSource);
+
+  const core = {
+    attemptsUsed,
+    breakerTestHash,
+    contractSha256,
+    findingsCount,
+    findingsFixedCount,
+    hardening,
+    result,
+    spec,
+    testHash,
+  };
+  const reportCanonical = canonicalStringify(core);
+  const reportHash = sha256Hex(reportCanonical);
+
+  return {
+    runId,
+    spec,
+    seeded,
+    seedName,
+    timestamps: {
+      startedAt,
+      finishedAt,
+    },
+    result,
+    hardening,
+    attemptsUsed,
+    totalTimeMs,
+    totalTimeSeconds,
+    models,
+    testHash,
+    initialTestHash,
+    testRelocks,
+    breakerTestHash,
+    breakerInitialTestHash,
+    breakerTestRelocks,
+    attempts,
+    breakerRounds,
+    findings,
+    findingsCount,
+    findingsFixedCount,
+    contractSource,
+    contractSha256,
+    reportCanonical,
+    reportHash,
+    reportCanonicalFields: Object.keys(core).sort(),
+    reportCanonicalization:
+      "Canonical JSON: object keys sorted alphabetically at every level, no whitespace; SHA-256 over UTF-8 bytes.",
+  };
 }
 
 async function readRunRecord(id) {
@@ -286,6 +496,22 @@ app.get("/api/runs/:id/events", async (req, res) => {
     writeSse(res, event);
   }
   res.end();
+});
+
+app.get("/api/runs/:id/report", async (req, res) => {
+  const { id } = req.params;
+  if (!isValidRunId(id)) {
+    return res.status(400).json({ error: "Invalid run id." });
+  }
+  if (activeRun && activeRun.id === id) {
+    return res.status(409).json({ error: "Run is still running." });
+  }
+
+  const record = await readRunRecord(id);
+  if (!record) {
+    return res.status(404).json({ error: "Run not found." });
+  }
+  res.json(buildReport(record, id));
 });
 
 app.get("/api/runs/:id", async (req, res) => {

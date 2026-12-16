@@ -33,6 +33,8 @@ const CURL_LIST = `curl http://localhost:8787/api/runs`;
 
 const CURL_RECORD = `curl http://localhost:8787/api/runs/<run-id>`;
 
+const CURL_REPORT = `curl http://localhost:8787/api/runs/<run-id>/report`;
+
 const CURL_EVENTS = `curl -N http://localhost:8787/api/runs/<run-id>/events`;
 
 const EVENT_TYPES = [
@@ -464,6 +466,26 @@ export default function DocsPage() {
                 <code>breaker</code>, and <code>events</code>.
               </p>
               <CodeBlock title="curl · saved run record" language="bash" code={CURL_RECORD} />
+
+              <h3>GET /api/runs/:id/report</h3>
+              <p>
+                Returns a normalized shareable proof report built from the saved run. Unknown ids
+                return 404; a run that is still active returns 409. The report includes the run id,
+                spec, seeded flag and seed file name only, timestamps, result, hardening, attempts
+                used, total time, requested/resolved/used models, locked test hash, test re-locks,
+                breaker test hash and re-locks, attempts, breaker rounds, findings, final contract
+                source, contract SHA-256, <code>reportCanonical</code>, and <code>reportHash</code>.
+              </p>
+              <p>
+                <code>reportHash</code> is SHA-256 over <code>reportCanonical</code>: a JSON object
+                with only these keys, sorted alphabetically at every level and serialized with no
+                whitespace: <code>attemptsUsed</code>, <code>breakerTestHash</code>,{" "}
+                <code>contractSha256</code>, <code>findingsCount</code>,{" "}
+                <code>findingsFixedCount</code>, <code>hardening</code>, <code>result</code>,{" "}
+                <code>spec</code>, and <code>testHash</code>. The response also includes{" "}
+                <code>reportCanonicalFields</code> and <code>reportCanonicalization</code>.
+              </p>
+              <CodeBlock title="curl · proof report" language="bash" code={CURL_REPORT} />
 
               <h3>GET /api/runs/:id/events</h3>
               <p>

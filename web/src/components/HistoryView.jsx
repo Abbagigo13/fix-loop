@@ -1,10 +1,5 @@
-import {
-  AlertTriangle,
-  ChevronRight,
-  FileText,
-  History as HistoryIcon,
-  RefreshCw,
-} from "lucide-react";
+import { AlertTriangle, ChevronRight, FileCheck2, FileText, History as HistoryIcon, RefreshCw } from "lucide-react";
+import { Link } from "react-router-dom";
 import { formatDuration } from "../utils/format.js";
 
 function resultClass(result) {
@@ -23,6 +18,10 @@ function resultLabel(result) {
   if (result === "failed") return "Failed";
   if (result === "stuck") return "Stuck";
   return result || "unknown";
+}
+
+function isFinishedRun(result) {
+  return result === "passed" || result === "failed" || result === "stuck";
 }
 
 function SkeletonGrid() {
@@ -96,32 +95,47 @@ export default function HistoryView({ runs, loading, error, onRetry, onOpenRun }
       {!loading && !error && runs.length > 0 ? (
         <div className="history-grid">
           {runs.map((run, index) => (
-            <button
+            <article
               key={run.id}
-              type="button"
               className="card hover-lift history-card reveal"
               style={{ "--delay": `${Math.min(index * 45, 360)}ms` }}
-              onClick={() => onOpenRun(run.id)}
             >
-              <div className="history-card-top">
-                <span className={`badge ${resultClass(run.result)}`}>
-                  {resultLabel(run.result)}
-                </span>
-                <span className="history-id">{run.id}</span>
-              </div>
-              <p className="history-spec">{run.spec}</p>
-              <div className="history-meta">
-                <span className="badge badge-info">
-                  <FileText size={11} />
-                  {run.attempts} attempts
-                </span>
-                <span className="badge badge-info">{formatDuration(run.time)}</span>
-                <span className="history-open">
-                  View run
-                  <ChevronRight size={14} />
-                </span>
-              </div>
-            </button>
+              <button
+                type="button"
+                className="history-card-main"
+                onClick={() => onOpenRun(run.id)}
+              >
+                <div className="history-card-top">
+                  <span className={`badge ${resultClass(run.result)}`}>
+                    {resultLabel(run.result)}
+                  </span>
+                  <span className="history-id">{run.id}</span>
+                </div>
+                <p className="history-spec">{run.spec}</p>
+                <div className="history-meta">
+                  <span className="badge badge-info">
+                    <FileText size={11} />
+                    {run.attempts} attempts
+                  </span>
+                  <span className="badge badge-info">{formatDuration(run.time)}</span>
+                  <span className="history-open">
+                    View run
+                    <ChevronRight size={14} />
+                  </span>
+                </div>
+              </button>
+              {isFinishedRun(run.result) ? (
+                <div className="history-card-actions">
+                  <Link
+                    to={`/app/runs/${encodeURIComponent(run.id)}/report`}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    <FileCheck2 size={14} />
+                    Open proof report
+                  </Link>
+                </div>
+              ) : null}
+            </article>
           ))}
         </div>
       ) : null}

@@ -1,6 +1,8 @@
 function normalizeFindingSource(source, attack) {
   const attackText = String(attack || "");
-  if (/\bBreaker\b/i.test(attackText)) return "Breaker.test.js";
+  if (/\bBreaker\b/i.test(attackText) || /\battack tests\b/i.test(attackText)) {
+    return "Breaker.test.js";
+  }
   if (!source || source === "unknown") return "Breaker.test.js";
   return source;
 }

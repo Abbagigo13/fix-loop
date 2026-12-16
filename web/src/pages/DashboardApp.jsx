@@ -5,6 +5,7 @@ import Sidebar from "../components/Sidebar.jsx";
 import NewRunPanel from "../components/NewRunPanel.jsx";
 import RunView from "../components/RunView.jsx";
 import HistoryView from "../components/HistoryView.jsx";
+import ReportPage from "./ReportPage.jsx";
 import Toasts from "../components/Toasts.jsx";
 import { API_BASE, DEMO_SPEC, EVENT_TYPES, apiGetRun, apiGetRuns, apiStartRun } from "../api.js";
 import { eventsFromRecord } from "../utils/runData.js";
@@ -23,20 +24,35 @@ function eventKey(event) {
 }
 
 export default function DashboardApp() {
-  usePageMeta(
-    "Dashboard — FixLoop",
-    "Run FixLoop, watch live attempts, breaker findings, and saved proof reports."
-  );
-
   const location = useLocation();
   const navigate = useNavigate();
   const pathname = location.pathname;
 
   const isDashboard = pathname === "/app" || pathname === "/app/";
   const isHistory = pathname === "/app/history" || pathname === "/app/history/";
+  const reportMatch = pathname.match(/^\/app\/runs\/([^/]+)\/report\/?$/);
+  const reportRunId = reportMatch ? decodeURIComponent(reportMatch[1]) : null;
+  const isReport = Boolean(reportRunId);
   const savedMatch = pathname.match(/^\/app\/runs\/([^/]+)\/?$/);
   const routeRunId = savedMatch ? decodeURIComponent(savedMatch[1]) : null;
   const isSaved = Boolean(routeRunId);
+
+  usePageMeta(
+    isReport
+      ? "Proof report — FixLoop"
+      : isSaved
+        ? "Saved run — FixLoop"
+        : isHistory
+          ? "History — FixLoop"
+          : "Dashboard — FixLoop",
+    isReport
+      ? "Shareable FixLoop proof report with hashes, attempts, findings, and contract source."
+      : isSaved
+        ? "Saved FixLoop run timeline and result."
+        : isHistory
+          ? "Past FixLoop runs with saved timelines and proof reports."
+          : "Run FixLoop, watch live attempts, breaker findings, and saved proof reports."
+  );
 
   const [serverOnline, setServerOnline] = useState(null);
   const [runs, setRuns] = useState([]);
@@ -370,6 +386,8 @@ export default function DashboardApp() {
               onOpenRun={(id) => navigate(`/app/runs/${encodeURIComponent(id)}`)}
             />
           ) : null}
+
+          {isReport ? <ReportPage runId={reportRunId} onToast={pushToast} /> : null}
 
           {isSaved ? (
             <>

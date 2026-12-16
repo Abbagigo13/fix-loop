@@ -61,6 +61,21 @@ export async function apiGetRun(id) {
   return data;
 }
 
+export async function apiGetReport(id) {
+  const response = await fetch(
+    `${API_BASE}/api/runs/${encodeURIComponent(id)}/report`,
+    { cache: "no-store" }
+  );
+  const data = await readJson(response);
+  if (!response.ok) {
+    const error = new Error(data?.error || `Server returned ${response.status}`);
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
+  return data;
+}
+
 export async function apiStartRun({ spec, demo }) {
   const payload = demo ? { spec, demo } : { spec };
   const response = await fetch(`${API_BASE}/api/runs`, {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowRight,
@@ -331,6 +332,7 @@ export default function RunView({
   const testHash = view.testHash || view.runFinished?.testHash || "";
   const attemptsUsed = view.attemptsUsed ?? view.runFinished?.attemptsUsed;
   const totalTimeSeconds = view.totalTimeSeconds ?? view.runFinished?.totalTimeSeconds;
+  const runId = view.runStarted?.runId || view.runFinished?.runId || "";
 
   useEffect(() => {
     if (!copied) return undefined;
@@ -455,6 +457,15 @@ export default function RunView({
             <div className="header-meta">
               <span className={`badge ${status.className}`}>{status.label}</span>
               <span className={`badge ${hard.className}`}>hardening: {hard.label}</span>
+              {runId ? (
+                <Link
+                  to={`/app/runs/${encodeURIComponent(runId)}/report`}
+                  className="btn btn-secondary btn-sm"
+                >
+                  <FileCheck2 size={14} />
+                  Open proof report
+                </Link>
+              ) : null}
             </div>
           </div>
 
