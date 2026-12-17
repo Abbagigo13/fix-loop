@@ -1,0 +1,563 @@
+{
+  "runId": "2026-12-16T11-11-55-008Z",
+  "startedAt": "2026-12-16T11:11:55.008Z",
+  "spec": "A vault where users deposit ETH and can withdraw only their own balance, never more than they deposited, and other users' funds can never be taken.",
+  "seeded": true,
+  "seedFile": "examples\\VulnerableVault.sol",
+  "contractName": "VulnerableVault",
+  "model": "deepseek-v4p1-flash-1214-ultrafast",
+  "requestedModel": "nexus",
+  "modelSource": "fallback",
+  "maxAttempts": 6,
+  "maxTestRegenerations": 2,
+  "testFile": "test/Generated.test.js",
+  "initialTestHash": "9440b47403b9218f6e63dd8af9e834e0562eeda9087c47f11e567494c8af51cb",
+  "testHash": "6e05790e01d7ca2f9da3271043d8952428b8062fbc33ba6204a72b1153447fbf",
+  "contractFile": "contracts/Generated.sol",
+  "contractSource": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.28;\n\ncontract VulnerableVault {\n    mapping(address => uint256) public balances;\n    bool private locked;\n\n    modifier nonReentrant() {\n        require(!locked, \"reentrant\");\n        locked = true;\n        _;\n        locked = false;\n    }\n\n    function deposit() external payable {\n        require(msg.value > 0, \"zero deposit\");\n        balances[msg.sender] += msg.value;\n    }\n\n    function balanceOf(address user) external view returns (uint256) {\n        return balances[user];\n    }\n\n    function withdraw() external nonReentrant {\n        _withdraw(balances[msg.sender]);\n    }\n\n    function withdraw(uint256 amount) external nonReentrant {\n        _withdraw(amount);\n    }\n\n    function _withdraw(uint256 amount) internal {\n        require(amount > 0, \"zero withdraw\");\n        require(balances[msg.sender] >= amount, \"insufficient balance\");\n        balances[msg.sender] -= amount;\n        (bool ok, ) = payable(msg.sender).call{value: amount}(\"\");\n        require(ok, \"transfer failed\");\n    }\n}\n",
+  "status": "passed",
+  "result": "passed",
+  "hardening": "hardened",
+  "heuristicWarnings": [
+    {
+      "functionName": "_withdraw",
+      "entryPoints": [
+        "withdraw()",
+        "withdraw(uint256 amount)"
+      ],
+      "reason": "External call (.call{value: amount}() appears before state update (balances) and no reentrancy guard was detected.",
+      "call": ".call{value: amount}(",
+      "stateUpdate": "balances",
+      "line": 25,
+      "heuristic": true,
+      "confirmed": false
+    }
+  ],
+  "attemptsUsed": 1,
+  "totalTimeMs": 32251,
+  "totalTimeSeconds": 32.25,
+  "tests_regenerated": [
+    {
+      "regeneration": 1,
+      "oldHash": "9440b47403b9218f6e63dd8af9e834e0562eeda9087c47f11e567494c8af51cb",
+      "newHash": "6e05790e01d7ca2f9da3271043d8952428b8062fbc33ba6204a72b1153447fbf",
+      "errorText": "Running Mocha tests\n\n\n  VulnerableVault\n    1) allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    2) tracks balances independently per user\n    3) prevents double withdrawal of the same funds\n\n\n  3 passing (1s)\n  3 failing\n\n  1) VulnerableVault\n       allows a user to deposit and withdraw their own balance:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethers\\src.ts\\contract\\contract.ts:350:26)\n      at Context.<anonymous> (<project>/test/Generated.test.js:39:43)\n\n  2) VulnerableVault\n       tracks balances independently per user:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethers\\src.ts\\contract\\contract.ts:350:26)\n      at Context.<anonymous> (<project>/test/Generated.test.js:103:32)\n\n  3) VulnerableVault\n       prevents double withdrawal of the same funds:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethers\\src.ts\\contract\\contract.ts:350:26)\n      at Context.<anonymous> (<project>/test/Generated.test.js:117:32)\n\n\n\n\n3 passing (3 mocha)\n3 failing (3 mocha)\n\n\nTest run failed",
+      "timeTakenMs": 2570,
+      "timeTakenSeconds": 2.57,
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "requestedModel": "nexus"
+    }
+  ],
+  "attempts": [
+    {
+      "attempt": 1,
+      "contractAttempt": null,
+      "countedAsContractAttempt": false,
+      "classification": "broken_test",
+      "stuck": false,
+      "compileOk": true,
+      "testsPassed": 3,
+      "testsFailed": 3,
+      "errorText": "Running Mocha tests\n\n\n  VulnerableVault\n    1) allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    2) tracks balances independently per user\n    3) prevents double withdrawal of the same funds\n\n\n  3 passing (1s)\n  3 failing\n\n  1) VulnerableVault\n       allows a user to deposit and withdraw their own balance:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethers\\src.ts\\contract\\contract.ts:350:26)\n      at Context.<anonymous> (<project>/test/Generated.test.js:39:43)\n\n  2) VulnerableVault\n       tracks balances independently per user:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethers\\src.ts\\contract\\contract.ts:350:26)\n      at Context.<anonymous> (<project>/test/Generated.test.js:103:32)\n\n  3) VulnerableVault\n       prevents double withdrawal of the same funds:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethers\\src.ts\\contract\\contract.ts:350:26)\n      at Context.<anonymous> (<project>/test/Generated.test.js:117:32)\n\n\n\n\n3 passing (3 mocha)\n3 failing (3 mocha)\n\n\nTest run failed",
+      "timeTakenMs": 3655,
+      "timeTakenSeconds": 3.65,
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "requestedModel": "nexus",
+      "compileOutput": "Compiled 1 Solidity file with solc 0.8.28 (evm target: cancun)",
+      "testOutput": "Running Mocha tests\n\n\n  VulnerableVault\n    1) allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    2) tracks balances independently per user\n    3) prevents double withdrawal of the same funds\n\n\n  3 passing (1s)\n  3 failing\n\n  1) VulnerableVault\n       allows a user to deposit and withdraw their own balance:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethers\\src.ts\\contract\\contract.ts:350:26)\n      at Context.<anonymous> (<project>/test/Generated.test.js:39:43)\n\n  2) VulnerableVault\n       tracks balances independently per user:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethers\\src.ts\\contract\\contract.ts:350:26)\n      at Context.<anonymous> (<project>/test/Generated.test.js:103:32)\n\n  3) VulnerableVault\n       prevents double withdrawal of the same funds:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethers\\src.ts\\contract\\contract.ts:350:26)\n      at Context.<anonymous> (<project>/test/Generated.test.js:117:32)\n\n\n\n\n3 passing (3 mocha)\n3 failing (3 mocha)\n\n\nTest run failed"
+    },
+    {
+      "attempt": 2,
+      "contractAttempt": 1,
+      "countedAsContractAttempt": true,
+      "classification": "pass",
+      "stuck": false,
+      "compileOk": true,
+      "testsPassed": 6,
+      "testsFailed": 0,
+      "errorText": "",
+      "timeTakenMs": 3600,
+      "timeTakenSeconds": 3.6,
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "requestedModel": "nexus",
+      "compileOutput": "No contracts to compile",
+      "testOutput": "Running Mocha tests\n\n\n  VulnerableVault\n    \u001b[32m✔\u001b[39m allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    \u001b[32m✔\u001b[39m tracks balances independently per user\n    \u001b[32m✔\u001b[39m prevents double withdrawal of the same funds\n\n\n  6 passing (1s)\n\n\n6 passing (6 mocha)"
+    }
+  ],
+  "breaker": {
+    "status": "hardened",
+    "rounds": 2,
+    "maxRounds": 3,
+    "testFile": "test/Breaker.test.js",
+    "initialTestHash": "d1df61a1a6c3a32da41989f655c4baae364f0c39c0fca4cdb775d4cb4c5edeaa",
+    "testHash": "33c7e07653f23b58930ddd02ffec87ccaf0b6108dc6122645f4fc03d8036e9e2",
+    "maxTestRegenerations": 2,
+    "tests_regenerated": [
+      {
+        "regeneration": 1,
+        "reason": "broken_test",
+        "oldHash": "d1df61a1a6c3a32da41989f655c4baae364f0c39c0fca4cdb775d4cb4c5edeaa",
+        "newHash": "33c7e07653f23b58930ddd02ffec87ccaf0b6108dc6122645f4fc03d8036e9e2",
+        "errorText": "Running Mocha tests\n\n\n  VulnerableVault\n    \u001b[32m✔\u001b[39m allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    \u001b[32m✔\u001b[39m tracks balances independently per user\n    \u001b[32m✔\u001b[39m prevents double withdrawal of the same funds\n\n  Breaker: VulnerableVault attack tests\n    1) reentrancy via withdraw(uint256) cannot drain other users' funds\n    2) reentrancy via withdraw() cannot drain other users' funds\n    3) attacker cannot withdraw more than its own deposit via reentrancy\n    \u001b[32m✔\u001b[39m non-depositor cannot withdraw anything\n    \u001b[32m✔\u001b[39m withdrawing more than own balance reverts\n    \u001b[32m✔\u001b[39m zero deposit and zero withdraw revert\n    4) withdrawing twice cannot exceed deposited amount\n    \u001b[32m✔\u001b[39m withdraw() with no balance reverts\n\n\n  10 passing (1s)\n  4 failing\n\n  1) Breaker: VulnerableVault attack tests\n       reentrancy via withdraw(uint256) cannot drain other users' funds:\n     SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)\n      at VulnerableVault._withdraw (contracts/Generated.sol:30)\n      at VulnerableVault.withdraw (contracts/Generated.sol:22)\n      at BreakerAttacker._callTarget (contracts/BreakerAttacker.sol:23)\n      at BreakerAttacker.attack (contracts/BreakerAttacker.sol:18)\n      at EdrProvider.#handleEdrResponse (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:214:25)\n      at EdrProvider.#handleRequest (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:295:45)\n      at async <anonymous> (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\network-manager.ts:278:49)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:208:13)\n      at async Array.onRequest (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\hook-handlers\\network.ts:81:14)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:207:13)\n      at async HookManagerImplementation.runHandlerChain (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:213:12)\n      at async EdrProvider.request (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:140:31)\n      at async AutomaticGasHandler.getMultipliedGasEstimation (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\request-handlers\\handlers\\gas\\multiplied-gas-estimation.ts:50:30)\n\n  2) Breaker: VulnerableVault attack tests\n       reentrancy via withdraw() cannot drain other users' funds:\n     SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)\n      at VulnerableVault._withdraw (contracts/Generated.sol:30)\n      at VulnerableVault.withdraw (contracts/Generated.sol:18)\n      at BreakerAttacker._callTarget (contracts/BreakerAttacker.sol:23)\n      at BreakerAttacker.attack (contracts/BreakerAttacker.sol:18)\n      at EdrProvider.#handleEdrResponse (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:214:25)\n      at EdrProvider.#handleRequest (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:295:45)\n      at async <anonymous> (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\network-manager.ts:278:49)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:208:13)\n      at async Array.onRequest (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\hook-handlers\\network.ts:81:14)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:207:13)\n      at async HookManagerImplementation.runHandlerChain (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:213:12)\n      at async EdrProvider.request (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:140:31)\n      at async AutomaticGasHandler.getMultipliedGasEstimation (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\request-handlers\\handlers\\gas\\multiplied-gas-estimation.ts:50:30)\n\n  3) Breaker: VulnerableVault attack tests\n       attacker cannot withdraw more than its own deposit via reentrancy:\n     SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)\n      at VulnerableVault._withdraw (contracts/Generated.sol:30)\n      at VulnerableVault.withdraw (contracts/Generated.sol:22)\n      at BreakerAttacker._callTarget (contracts/BreakerAttacker.sol:23)\n      at BreakerAttacker.attack (contracts/BreakerAttacker.sol:18)\n      at EdrProvider.#handleEdrResponse (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:214:25)\n      at EdrProvider.#handleRequest (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:295:45)\n      at async <anonymous> (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\network-manager.ts:278:49)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:208:13)\n      at async Array.onRequest (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\hook-handlers\\network.ts:81:14)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:207:13)\n      at async HookManagerImplementation.runHandlerChain (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:213:12)\n      at async EdrProvider.request (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:140:31)\n      at async AutomaticGasHandler.getMultipliedGasEstimation (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\request-handlers\\handlers\\gas\\multiplied-gas-estimation.ts:50:30)\n\n  4) Breaker: VulnerableVault attack tests\n       withdrawing twice cannot exceed deposited amount:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethers\\src.ts\\contract\\contract.ts:350:26)\n      at Context.<anonymous> (<project>/test/Breaker.test.js:181:32)\n\n\n\n\n10 passing (10 mocha)\n4 failing (4 mocha)\n\n\nTest run failed",
+        "timeTakenMs": 3184,
+        "timeTakenSeconds": 3.18,
+        "model": "deepseek-v4p1-flash-1214-ultrafast",
+        "requestedModel": "nexus"
+      }
+    ],
+    "heuristicWarnings": [
+      {
+        "functionName": "_withdraw",
+        "entryPoints": [
+          "withdraw()",
+          "withdraw(uint256 amount)"
+        ],
+        "reason": "External call (.call{value: amount}() appears before state update (balances) and no reentrancy guard was detected.",
+        "call": ".call{value: amount}(",
+        "stateUpdate": "balances",
+        "line": 25,
+        "heuristic": true,
+        "confirmed": false
+      }
+    ],
+    "heuristicRegenerationUsed": false,
+    "findings": [
+      {
+        "id": 1,
+        "attack": "Breaker: VulnerableVault attack tests > reentrancy via withdraw(uint256) cannot drain other users' funds",
+        "source": "Breaker.test.js",
+        "whatHappened": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)",
+        "error": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)\n      at VulnerableVault._withdraw (contracts/Generated.sol:30)\n      at VulnerableVault.withdraw (contracts/Generated.sol:22)\n      at BreakerAttacker._callTarget (contracts/BreakerAttacker.sol:23)\n      at BreakerAttacker.attack (contracts/BreakerAttacker.sol:18)\n      at EdrProvider.#handleEdrResponse (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:214:25)\n      at EdrProvider.#handleRequest (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:295:45)\n      at async <anonymous> (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\network-manager.ts:278:49)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:208:13)\n      at async Array.onRequest (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\hook-handlers\\network.ts:81:14)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:207:13)\n      at async HookManagerImplementation.runHandlerChain (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:213:12)\n      at async EdrProvider.request (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:140:31)\n      at async AutomaticGasHandler.getMultipliedGasEstimation (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\request-handlers\\handlers\\gas\\multiplied-gas-estimation.ts:50:30)",
+        "fixed": true,
+        "round": 1,
+        "detectedRound": 1,
+        "fixedRound": 2,
+        "classification": "real_finding"
+      },
+      {
+        "id": 2,
+        "attack": "Breaker: VulnerableVault attack tests > reentrancy via withdraw() cannot drain other users' funds",
+        "source": "Breaker.test.js",
+        "whatHappened": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)",
+        "error": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)\n      at VulnerableVault._withdraw (contracts/Generated.sol:30)\n      at VulnerableVault.withdraw (contracts/Generated.sol:18)\n      at BreakerAttacker._callTarget (contracts/BreakerAttacker.sol:23)\n      at BreakerAttacker.attack (contracts/BreakerAttacker.sol:18)\n      at EdrProvider.#handleEdrResponse (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:214:25)\n      at EdrProvider.#handleRequest (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:295:45)\n      at async <anonymous> (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\network-manager.ts:278:49)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:208:13)\n      at async Array.onRequest (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\hook-handlers\\network.ts:81:14)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:207:13)\n      at async HookManagerImplementation.runHandlerChain (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:213:12)\n      at async EdrProvider.request (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:140:31)\n      at async AutomaticGasHandler.getMultipliedGasEstimation (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\request-handlers\\handlers\\gas\\multiplied-gas-estimation.ts:50:30)",
+        "fixed": true,
+        "round": 1,
+        "detectedRound": 1,
+        "fixedRound": 2,
+        "classification": "real_finding"
+      },
+      {
+        "id": 3,
+        "attack": "Breaker: VulnerableVault attack tests > attacker cannot withdraw more than its own deposit via reentrancy",
+        "source": "Breaker.test.js",
+        "whatHappened": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)",
+        "error": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)\n      at VulnerableVault._withdraw (contracts/Generated.sol:30)\n      at VulnerableVault.withdraw (contracts/Generated.sol:22)\n      at BreakerAttacker._callTarget (contracts/BreakerAttacker.sol:23)\n      at BreakerAttacker.attack (contracts/BreakerAttacker.sol:18)\n      at EdrProvider.#handleEdrResponse (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:214:25)\n      at EdrProvider.#handleRequest (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:295:45)\n      at async <anonymous> (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\network-manager.ts:278:49)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:208:13)\n      at async Array.onRequest (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\hook-handlers\\network.ts:81:14)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:207:13)\n      at async HookManagerImplementation.runHandlerChain (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:213:12)\n      at async EdrProvider.request (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:140:31)\n      at async AutomaticGasHandler.getMultipliedGasEstimation (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\request-handlers\\handlers\\gas\\multiplied-gas-estimation.ts:50:30)\n\n\n\n\n11 passing (11 mocha)\n3 failing (3 mocha)\n\n\nTest run failed",
+        "fixed": true,
+        "round": 1,
+        "detectedRound": 1,
+        "fixedRound": 2,
+        "classification": "real_finding"
+      }
+    ],
+    "runs": [
+      {
+        "round": null,
+        "counted": false,
+        "brokenTest": true,
+        "compileOk": true,
+        "testsPassed": 10,
+        "testsFailed": 4,
+        "findingsCount": 0,
+        "timeTakenMs": 3842,
+        "timeTakenSeconds": 3.84,
+        "errorText": "Running Mocha tests\n\n\n  VulnerableVault\n    \u001b[32m✔\u001b[39m allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    \u001b[32m✔\u001b[39m tracks balances independently per user\n    \u001b[32m✔\u001b[39m prevents double withdrawal of the same funds\n\n  Breaker: VulnerableVault attack tests\n    1) reentrancy via withdraw(uint256) cannot drain other users' funds\n    2) reentrancy via withdraw() cannot drain other users' funds\n    3) attacker cannot withdraw more than its own deposit via reentrancy\n    \u001b[32m✔\u001b[39m non-depositor cannot withdraw anything\n    \u001b[32m✔\u001b[39m withdrawing more than own balance reverts\n    \u001b[32m✔\u001b[39m zero deposit and zero withdraw revert\n    4) withdrawing twice cannot exceed deposited amount\n    \u001b[32m✔\u001b[39m withdraw() with no balance reverts\n\n\n  10 passing (1s)\n  4 failing\n\n  1) Breaker: VulnerableVault attack tests\n       reentrancy via withdraw(uint256) cannot drain other users' funds:\n     SolidityError: VM Exception while processing transaction: reverted with panic code 0\n... (truncated)",
+        "failures": [
+          {
+            "title": "Breaker: VulnerableVault attack tests > withdrawing twice cannot exceed deposited amount",
+            "source": "Breaker.test.js",
+            "classification": "broken_test",
+            "errorSummary": "TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)"
+          }
+        ]
+      },
+      {
+        "round": 1,
+        "counted": true,
+        "compileOk": true,
+        "testsPassed": 11,
+        "testsFailed": 3,
+        "findingsCount": 3,
+        "timeTakenMs": 3837,
+        "timeTakenSeconds": 3.84,
+        "errorText": "Running Mocha tests\n\n\n  VulnerableVault\n    \u001b[32m✔\u001b[39m allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    \u001b[32m✔\u001b[39m tracks balances independently per user\n    \u001b[32m✔\u001b[39m prevents double withdrawal of the same funds\n\n  Breaker: VulnerableVault attack tests\n    1) reentrancy via withdraw(uint256) cannot drain other users' funds\n    2) reentrancy via withdraw() cannot drain other users' funds\n    3) attacker cannot withdraw more than its own deposit via reentrancy\n    \u001b[32m✔\u001b[39m non-depositor cannot withdraw anything\n    \u001b[32m✔\u001b[39m withdrawing more than own balance reverts\n    \u001b[32m✔\u001b[39m zero deposit and zero withdraw revert\n    \u001b[32m✔\u001b[39m withdrawing twice cannot exceed deposited amount\n    \u001b[32m✔\u001b[39m withdraw() with no balance reverts\n\n\n  11 passing (1s)\n  3 failing\n\n  1) Breaker: VulnerableVault attack tests\n       reentrancy via withdraw(uint256) cannot drain other users' funds:\n     SolidityError: VM Exception while processing transaction: reverted with pan\n... (truncated)",
+        "failures": [
+          {
+            "title": "Breaker: VulnerableVault attack tests > reentrancy via withdraw(uint256) cannot drain other users' funds",
+            "source": "Breaker.test.js",
+            "classification": "real_finding",
+            "errorSummary": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)"
+          },
+          {
+            "title": "Breaker: VulnerableVault attack tests > reentrancy via withdraw() cannot drain other users' funds",
+            "source": "Breaker.test.js",
+            "classification": "real_finding",
+            "errorSummary": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)"
+          },
+          {
+            "title": "Breaker: VulnerableVault attack tests > attacker cannot withdraw more than its own deposit via reentrancy",
+            "source": "Breaker.test.js",
+            "classification": "real_finding",
+            "errorSummary": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)"
+          }
+        ]
+      },
+      {
+        "round": 2,
+        "counted": true,
+        "compileOk": true,
+        "testsPassed": 14,
+        "testsFailed": 0,
+        "findingsCount": 0,
+        "timeTakenMs": 3885,
+        "timeTakenSeconds": 3.88,
+        "errorText": "",
+        "failures": []
+      }
+    ],
+    "message": "Hardened after 2 breaker round(s)."
+  },
+  "events": [
+    {
+      "type": "run_started",
+      "spec": "A vault where users deposit ETH and can withdraw only their own balance, never more than they deposited, and other users' funds can never be taken.",
+      "seeded": true,
+      "seedFile": "examples\\VulnerableVault.sol",
+      "contractName": "VulnerableVault",
+      "model": "nexus",
+      "requestedModel": "nexus",
+      "modelSource": "fallback",
+      "maxAttempts": 6,
+      "maxTestRegenerations": 2,
+      "startedAt": "2026-12-16T11:11:55.008Z",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:11:55.009Z"
+    },
+    {
+      "type": "tests_generated",
+      "hash": "9440b47403b9218f6e63dd8af9e834e0562eeda9087c47f11e567494c8af51cb",
+      "testFile": "test/Generated.test.js",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "regeneration": 0,
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:11:58.087Z"
+    },
+    {
+      "type": "contract_generated",
+      "file": "contracts\\Generated.sol",
+      "model": null,
+      "requestedModel": "nexus",
+      "reason": "seed",
+      "attempt": null,
+      "seeded": true,
+      "source": "examples\\VulnerableVault.sol",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:11:58.092Z"
+    },
+    {
+      "type": "attempt_started",
+      "attempt": 1,
+      "testHash": "9440b47403b9218f6e63dd8af9e834e0562eeda9087c47f11e567494c8af51cb",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:11:58.099Z"
+    },
+    {
+      "type": "attempt_result",
+      "attempt": 1,
+      "contractAttempt": null,
+      "countedAsContractAttempt": false,
+      "maxAttempts": 6,
+      "compileOk": true,
+      "passed": 3,
+      "failed": 3,
+      "success": false,
+      "classification": "broken_test",
+      "stuck": false,
+      "timeTakenMs": 3655,
+      "timeTakenSeconds": 3.65,
+      "error": "Running Mocha tests\n\n\n  VulnerableVault\n    1) allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    2) tracks balances independently per user\n    3) prevents double withdrawal of the same funds\n\n\n  3 passing (1s)\n  3 failing\n\n  1) VulnerableVault\n       allows a user to deposit and withdraw their own balance:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethe\n... (truncated)",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "requestedModel": "nexus",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:01.754Z"
+    },
+    {
+      "type": "tests_relocked",
+      "regeneration": 1,
+      "maxTestRegenerations": 2,
+      "oldHash": "9440b47403b9218f6e63dd8af9e834e0562eeda9087c47f11e567494c8af51cb",
+      "newHash": "6e05790e01d7ca2f9da3271043d8952428b8062fbc33ba6204a72b1153447fbf",
+      "testFile": "test/Generated.test.js",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "requestedModel": "nexus",
+      "error": "Running Mocha tests\n\n\n  VulnerableVault\n    1) allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    2) tracks balances independently per user\n    3) prevents double withdrawal of the same funds\n\n\n  3 passing (1s)\n  3 failing\n\n  1) VulnerableVault\n       allows a user to deposit and withdraw their own balance:\n     TypeError: ambiguous function description (i.e. matches \"withdraw(uint256)\", \"withdraw()\") (argument=\"key\", value=\"withdraw\", code=INVALID_ARGUMENT, version=6.17.0)\n      at makeError (node_modules\\ethers\\src.ts\\utils\\errors.ts:691:21)\n      at assert (node_modules\\ethers\\src.ts\\utils\\errors.ts:719:25)\n      at assertArgument (node_modules\\ethers\\src.ts\\utils\\errors.ts:731:5)\n      at Interface.#getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:523:17)\n      at Interface.getFunction (node_modules\\ethers\\src.ts\\abi\\interface.ts:568:33)\n      at getFragment (node_modules\\ethers\\src.ts\\contract\\contract.ts:269:45)\n      at Proxy.withdraw (node_modules\\ethe\n... (truncated)",
+      "timeTakenMs": 2570,
+      "timeTakenSeconds": 2.57,
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:04.333Z"
+    },
+    {
+      "type": "attempt_started",
+      "attempt": 2,
+      "testHash": "6e05790e01d7ca2f9da3271043d8952428b8062fbc33ba6204a72b1153447fbf",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:04.344Z"
+    },
+    {
+      "type": "attempt_result",
+      "attempt": 2,
+      "contractAttempt": 1,
+      "countedAsContractAttempt": true,
+      "maxAttempts": 6,
+      "compileOk": true,
+      "passed": 6,
+      "failed": 0,
+      "success": true,
+      "classification": "pass",
+      "stuck": false,
+      "timeTakenMs": 3600,
+      "timeTakenSeconds": 3.6,
+      "error": "",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "requestedModel": "nexus",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:07.944Z"
+    },
+    {
+      "type": "breaker_started",
+      "maxRounds": 3,
+      "maxTestRegenerations": 2,
+      "testFile": "test/Breaker.test.js",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "heuristicWarnings": [
+        {
+          "functionName": "_withdraw",
+          "entryPoints": [
+            "withdraw()",
+            "withdraw(uint256 amount)"
+          ],
+          "reason": "External call (.call{value: amount}() appears before state update (balances) and no reentrancy guard was detected.",
+          "call": ".call{value: amount}(",
+          "stateUpdate": "balances",
+          "line": 25,
+          "heuristic": true,
+          "confirmed": false
+        }
+      ],
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:07.951Z"
+    },
+    {
+      "type": "breaker_tests_generated",
+      "hash": "d1df61a1a6c3a32da41989f655c4baae364f0c39c0fca4cdb775d4cb4c5edeaa",
+      "testFile": "test/Breaker.test.js",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "regeneration": 0,
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:11.210Z"
+    },
+    {
+      "type": "breaker_tests_generated",
+      "hash": "33c7e07653f23b58930ddd02ffec87ccaf0b6108dc6122645f4fc03d8036e9e2",
+      "oldHash": "d1df61a1a6c3a32da41989f655c4baae364f0c39c0fca4cdb775d4cb4c5edeaa",
+      "relocked": true,
+      "regeneration": 1,
+      "reason": "broken_test",
+      "maxTestRegenerations": 2,
+      "testFile": "test/Breaker.test.js",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "requestedModel": "nexus",
+      "error": "Running Mocha tests\n\n\n  VulnerableVault\n    \u001b[32m✔\u001b[39m allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    \u001b[32m✔\u001b[39m tracks balances independently per user\n    \u001b[32m✔\u001b[39m prevents double withdrawal of the same funds\n\n  Breaker: VulnerableVault attack tests\n    1) reentrancy via withdraw(uint256) cannot drain other users' funds\n    2) reentrancy via withdraw() cannot drain other users' funds\n    3) attacker cannot withdraw more than its own deposit via reentrancy\n    \u001b[32m✔\u001b[39m non-depositor cannot withdraw anything\n    \u001b[32m✔\u001b[39m withdrawing more than own balance reverts\n    \u001b[32m✔\u001b[39m zero deposit and zero withdraw revert\n    4) withdrawing twice cannot exceed deposited amount\n    \u001b[32m✔\u001b[39m withdraw() with no balance reverts\n\n\n  10 passing (1s)\n  4 failing\n\n  1) Breaker: VulnerableVault attack tests\n       reentrancy via withdraw(uint256) cannot drain other users' funds:\n     SolidityError: VM Exception while processing transaction: reverted with panic code 0\n... (truncated)",
+      "timeTakenMs": 3184,
+      "timeTakenSeconds": 3.18,
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:18.252Z"
+    },
+    {
+      "type": "breaker_result",
+      "round": 1,
+      "maxRounds": 3,
+      "findings": 3,
+      "passed": 11,
+      "failed": 3,
+      "compileOk": true,
+      "success": false,
+      "timeTakenMs": 3837,
+      "timeTakenSeconds": 3.84,
+      "error": "Running Mocha tests\n\n\n  VulnerableVault\n    \u001b[32m✔\u001b[39m allows a user to deposit and withdraw their own balance\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing more than they deposited\n    \u001b[32m✔\u001b[39m prevents a user from withdrawing another user's funds\n    \u001b[32m✔\u001b[39m prevents withdrawal when the user has no balance\n    \u001b[32m✔\u001b[39m tracks balances independently per user\n    \u001b[32m✔\u001b[39m prevents double withdrawal of the same funds\n\n  Breaker: VulnerableVault attack tests\n    1) reentrancy via withdraw(uint256) cannot drain other users' funds\n    2) reentrancy via withdraw() cannot drain other users' funds\n    3) attacker cannot withdraw more than its own deposit via reentrancy\n    \u001b[32m✔\u001b[39m non-depositor cannot withdraw anything\n    \u001b[32m✔\u001b[39m withdrawing more than own balance reverts\n    \u001b[32m✔\u001b[39m zero deposit and zero withdraw revert\n    \u001b[32m✔\u001b[39m withdrawing twice cannot exceed deposited amount\n    \u001b[32m✔\u001b[39m withdraw() with no balance reverts\n\n\n  11 passing (1s)\n  3 failing\n\n  1) Breaker: VulnerableVault attack tests\n       reentrancy via withdraw(uint256) cannot drain other users' funds:\n     SolidityError: VM Exception while processing transaction: reverted with pan\n... (truncated)",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:22.104Z"
+    },
+    {
+      "type": "finding_detected",
+      "findingId": 1,
+      "attack": "Breaker: VulnerableVault attack tests > reentrancy via withdraw(uint256) cannot drain other users' funds",
+      "source": "Breaker.test.js",
+      "whatHappened": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)",
+      "error": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)\n      at VulnerableVault._withdraw (contracts/Generated.sol:30)\n      at VulnerableVault.withdraw (contracts/Generated.sol:22)\n      at BreakerAttacker._callTarget (contracts/BreakerAttacker.sol:23)\n      at BreakerAttacker.attack (contracts/BreakerAttacker.sol:18)\n      at EdrProvider.#handleEdrResponse (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:214:25)\n      at EdrProvider.#handleRequest (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:295:45)\n      at async <anonymous> (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\network-manager.ts:278:49)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:208:13)\n      at async Array.onRequest (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\hook-handlers\\network.ts:81:14)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:207:13)\n      at async HookManagerImplementation.runHandlerChain (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:213:12)\n      at async EdrProvider.request (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:140:31)\n      at async AutomaticGasHandler.getMultipliedGasEstimation (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\request-handlers\\handlers\\gas\\multiplied-gas-estimation.ts:50:30)",
+      "round": 1,
+      "classification": "real_finding",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:22.105Z"
+    },
+    {
+      "type": "finding_detected",
+      "findingId": 2,
+      "attack": "Breaker: VulnerableVault attack tests > reentrancy via withdraw() cannot drain other users' funds",
+      "source": "Breaker.test.js",
+      "whatHappened": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)",
+      "error": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)\n      at VulnerableVault._withdraw (contracts/Generated.sol:30)\n      at VulnerableVault.withdraw (contracts/Generated.sol:18)\n      at BreakerAttacker._callTarget (contracts/BreakerAttacker.sol:23)\n      at BreakerAttacker.attack (contracts/BreakerAttacker.sol:18)\n      at EdrProvider.#handleEdrResponse (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:214:25)\n      at EdrProvider.#handleRequest (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:295:45)\n      at async <anonymous> (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\network-manager.ts:278:49)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:208:13)\n      at async Array.onRequest (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\hook-handlers\\network.ts:81:14)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:207:13)\n      at async HookManagerImplementation.runHandlerChain (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:213:12)\n      at async EdrProvider.request (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:140:31)\n      at async AutomaticGasHandler.getMultipliedGasEstimation (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\request-handlers\\handlers\\gas\\multiplied-gas-estimation.ts:50:30)",
+      "round": 1,
+      "classification": "real_finding",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:22.105Z"
+    },
+    {
+      "type": "finding_detected",
+      "findingId": 3,
+      "attack": "Breaker: VulnerableVault attack tests > attacker cannot withdraw more than its own deposit via reentrancy",
+      "source": "Breaker.test.js",
+      "whatHappened": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)",
+      "error": "SolidityError: VM Exception while processing transaction: reverted with panic code 0x11 (Arithmetic operation overflowed outside of an unchecked block)\n      at VulnerableVault._withdraw (contracts/Generated.sol:30)\n      at VulnerableVault.withdraw (contracts/Generated.sol:22)\n      at BreakerAttacker._callTarget (contracts/BreakerAttacker.sol:23)\n      at BreakerAttacker.attack (contracts/BreakerAttacker.sol:18)\n      at EdrProvider.#handleEdrResponse (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:214:25)\n      at EdrProvider.#handleRequest (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:295:45)\n      at async <anonymous> (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\network-manager.ts:278:49)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:208:13)\n      at async Array.onRequest (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\hook-handlers\\network.ts:81:14)\n      at async next (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:207:13)\n      at async HookManagerImplementation.runHandlerChain (node_modules\\hardhat\\src\\internal\\core\\hook-manager.ts:213:12)\n      at async EdrProvider.request (node_modules\\hardhat\\dist\\src\\internal\\builtin-plugins\\network-manager\\edr\\edr-provider.js:140:31)\n      at async AutomaticGasHandler.getMultipliedGasEstimation (node_modules\\hardhat\\src\\internal\\builtin-plugins\\network-manager\\request-handlers\\handlers\\gas\\multiplied-gas-estimation.ts:50:30)\n\n\n\n\n11 passing (11 mocha)\n3 failing (3 mocha)\n\n\nTest run failed",
+      "round": 1,
+      "classification": "real_finding",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:22.105Z"
+    },
+    {
+      "type": "contract_generated",
+      "file": "contracts\\Generated.sol",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "requestedModel": "nexus",
+      "reason": "breaker_fix",
+      "round": 1,
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:23.352Z"
+    },
+    {
+      "type": "breaker_result",
+      "round": 2,
+      "maxRounds": 3,
+      "findings": 0,
+      "passed": 14,
+      "failed": 0,
+      "compileOk": true,
+      "success": true,
+      "timeTakenMs": 3885,
+      "timeTakenSeconds": 3.88,
+      "error": "",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:27.255Z"
+    },
+    {
+      "type": "finding_fixed",
+      "findingId": 1,
+      "attack": "Breaker: VulnerableVault attack tests > reentrancy via withdraw(uint256) cannot drain other users' funds",
+      "source": "Breaker.test.js",
+      "round": 2,
+      "detectedRound": 1,
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:27.255Z"
+    },
+    {
+      "type": "finding_fixed",
+      "findingId": 2,
+      "attack": "Breaker: VulnerableVault attack tests > reentrancy via withdraw() cannot drain other users' funds",
+      "source": "Breaker.test.js",
+      "round": 2,
+      "detectedRound": 1,
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:27.255Z"
+    },
+    {
+      "type": "finding_fixed",
+      "findingId": 3,
+      "attack": "Breaker: VulnerableVault attack tests > attacker cannot withdraw more than its own deposit via reentrancy",
+      "source": "Breaker.test.js",
+      "round": 2,
+      "detectedRound": 1,
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:27.255Z"
+    },
+    {
+      "type": "breaker_finished",
+      "status": "hardened",
+      "rounds": 2,
+      "maxRounds": 3,
+      "findings": 3,
+      "fixedFindings": 3,
+      "unresolvedFindings": 0,
+      "heuristicWarnings": [
+        {
+          "functionName": "_withdraw",
+          "entryPoints": [
+            "withdraw()",
+            "withdraw(uint256 amount)"
+          ],
+          "reason": "External call (.call{value: amount}() appears before state update (balances) and no reentrancy guard was detected.",
+          "call": ".call{value: amount}(",
+          "stateUpdate": "balances",
+          "line": 25,
+          "heuristic": true,
+          "confirmed": false
+        }
+      ],
+      "message": "Hardened after 2 breaker round(s).",
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:27.257Z"
+    },
+    {
+      "type": "run_finished",
+      "result": "passed",
+      "status": "passed",
+      "message": "RESULT: PASSED on attempt 1/6.",
+      "hardening": "hardened",
+      "heuristicWarnings": [
+        {
+          "functionName": "_withdraw",
+          "entryPoints": [
+            "withdraw()",
+            "withdraw(uint256 amount)"
+          ],
+          "reason": "External call (.call{value: amount}() appears before state update (balances) and no reentrancy guard was detected.",
+          "call": ".call{value: amount}(",
+          "stateUpdate": "balances",
+          "line": 25,
+          "heuristic": true,
+          "confirmed": false
+        }
+      ],
+      "testHash": "6e05790e01d7ca2f9da3271043d8952428b8062fbc33ba6204a72b1153447fbf",
+      "contractSource": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.28;\n\ncontract VulnerableVault {\n    mapping(address => uint256) public balances;\n    bool private locked;\n\n    modifier nonReentrant() {\n        require(!locked, \"reentrant\");\n        locked = true;\n        _;\n        locked = false;\n    }\n\n    function deposit() external payable {\n        require(msg.value > 0, \"zero deposit\");\n        balances[msg.sender] += msg.value;\n    }\n\n    function balanceOf(address user) external view returns (uint256) {\n        return balances[user];\n    }\n\n    function withdraw() external nonReentrant {\n        _withdraw(balances[msg.sender]);\n    }\n\n    function withdraw(uint256 amount) external nonReentrant {\n        _withdraw(amount);\n    }\n\n    function _withdraw(uint256 amount) internal {\n        require(amount > 0, \"zero withdraw\");\n        require(balances[msg.sender] >= amount, \"insufficient balance\");\n        balances[msg.sender] -= amount;\n        (bool ok, ) = payable(msg.sender).call{value: amount}(\"\");\n        require(ok, \"transfer failed\");\n    }\n}\n",
+      "attemptsUsed": 1,
+      "maxAttempts": 6,
+      "totalTimeMs": 32250,
+      "totalTimeSeconds": 32.25,
+      "model": "deepseek-v4p1-flash-1214-ultrafast",
+      "requestedModel": "nexus",
+      "logFile": "runs\\2026-12-16T11-11-55-008Z.json",
+      "runId": "2026-12-16T11-11-55-008Z",
+      "timestamp": "2026-12-16T11:12:27.260Z"
+    }
+  ]
+}

@@ -9,12 +9,13 @@ export default function NewRunPanel({
   onStartRun,
   onDemoRun,
   activeRunRunning,
+  runsDisabled,
   formError,
 }) {
   const length = spec.length;
   const nearLimit = length > MAX_LENGTH * 0.9;
   const counterClass = length > MAX_LENGTH ? "is-over" : nearLimit ? "is-near" : "";
-  const canRun = spec.trim().length > 0 && !activeRunRunning;
+  const canRun = spec.trim().length > 0 && !activeRunRunning && !runsDisabled;
 
   return (
     <section className="card card-pad hover-lift reveal" style={{ "--delay": "80ms" }}>
@@ -72,7 +73,7 @@ export default function NewRunPanel({
         <button
           type="button"
           className="btn btn-secondary"
-          disabled={activeRunRunning}
+          disabled={activeRunRunning || runsDisabled}
           onClick={onDemoRun}
           title={`Runs the fixed demo spec with the seed contract examples/VulnerableVault.sol`}
         >

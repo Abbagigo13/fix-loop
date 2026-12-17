@@ -1,16 +1,37 @@
 import express from "express";
-import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFile, readdir } from "node:fs/promises";
-import { runFixLoop, scanForReentrancyRisk } from "../src/engine.js";
+import { access, copyFile, mkdir, readFile, readdir } from "node:fs/promises";
+import { runFixLoop, scanForReentrancyRisk, validateSpecText } from "../src/engine.js";
+import { scrubText, scrubValue } from "../src/scrub.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "..");
-const runsDir = path.join(projectRoot, "runs");
-const PORT = 8787;
+const NODE_ENV = process.env.NODE_ENV || "development";
+const PORT = parsePositiveInt(process.env.PORT, 8787);
+const runsDir = path.resolve(projectRoot, process.env.RUNS_DIR?.trim() || "runs");
+const seedRunsDir = path.join(projectRoot, "seed-runs");
+const webDistDir = path.join(projectRoot, "web", "dist");
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGIN || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+const RUNS_ENABLED = parseBoolean(process.env.RUNS_ENABLED, true);
+const MAX_CUSTOM_RUNS_PER_IP_PER_HOUR = parseNonNegativeInt(
+  process.env.MAX_CUSTOM_RUNS_PER_IP_PER_HOUR,
+  3
+);
+const MAX_DEMO_RUNS_PER_IP_PER_HOUR = parseNonNegativeInt(
+  process.env.MAX_DEMO_RUNS_PER_IP_PER_HOUR,
+  6
+);
+const DAILY_RUN_CAP = parseNonNegativeInt(process.env.DAILY_RUN_CAP, 60);
+const VERSION = JSON.parse(
+  readFileSync(path.join(projectRoot, "package.json"), "utf8")
+).version || "0.0.0";
 const DEMO_SEEDS = {
   "vulnerable-vault": "examples/VulnerableVault.sol",
 };
@@ -22,10 +43,56 @@ const FORBIDDEN_PATH_FIELDS = [
   "file",
   "contractPath",
 ];
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function parsePositiveInt(value, fallback) {
+  const parsed = Number.parseInt(String(value ?? ""), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parseNonNegativeInt(value, fallback) {
+  const parsed = Number.parseInt(String(value ?? ""), 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function parseBoolean(value, fallback) {
+  if (value === undefined) return fallback;
+  const normalized = String(value).trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  return fallback;
+}
 
 const app = express();
 app.disable("x-powered-by");
-app.use(cors({ origin: "http://localhost:5173" }));
+app.set("trust proxy", 1);
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    const sameOrigin = origin === `${req.protocol}://${req.get("host")}`;
+    const allowed =
+      sameOrigin ||
+      (ALLOWED_ORIGINS.length > 0
+        ? ALLOWED_ORIGINS.includes(origin)
+        : origin === "http://localhost:5173");
+    if (allowed) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    }
+  }
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(204);
+  }
+  return next();
+});
+app.use((req, res, next) => {
+  const originalJson = res.json.bind(res);
+  res.json = (payload) => originalJson(scrubValue(payload));
+  next();
+});
 app.use(express.json({ limit: "16kb" }));
 app.use(
   rateLimit({
@@ -44,7 +111,80 @@ const runLimiter = rateLimit({
 });
 
 const runs = new Map();
+const perIpHourlyRuns = new Map();
+const globalRunTimestamps = [];
 let activeRun = null;
+
+function pruneTimestamps(list, windowMs) {
+  const cutoff = Date.now() - windowMs;
+  while (list.length > 0 && list[0] <= cutoff) {
+    list.shift();
+  }
+}
+
+function getRunLimitBlock(ip, isDemo) {
+  pruneTimestamps(globalRunTimestamps, DAY_MS);
+  if (globalRunTimestamps.length >= DAILY_RUN_CAP) {
+    return {
+      error: `The daily run limit (${DAILY_RUN_CAP} runs per day) has been reached. Please try again later.`,
+    };
+  }
+
+  const key = ip || "unknown";
+  let entry = perIpHourlyRuns.get(key);
+  if (!entry) {
+    entry = { custom: [], demo: [] };
+    perIpHourlyRuns.set(key, entry);
+  }
+  pruneTimestamps(entry.custom, HOUR_MS);
+  pruneTimestamps(entry.demo, HOUR_MS);
+
+  if (isDemo) {
+    if (entry.demo.length >= MAX_DEMO_RUNS_PER_IP_PER_HOUR) {
+      return {
+        error: `You have reached the hourly limit for demo runs (${MAX_DEMO_RUNS_PER_IP_PER_HOUR} per hour). Please try again later.`,
+      };
+    }
+  } else if (entry.custom.length >= MAX_CUSTOM_RUNS_PER_IP_PER_HOUR) {
+    return {
+      error: `You have reached the hourly limit for custom runs (${MAX_CUSTOM_RUNS_PER_IP_PER_HOUR} per hour). Please try again later.`,
+    };
+  }
+  return null;
+}
+
+function recordRunStart(ip, isDemo) {
+  const now = Date.now();
+  globalRunTimestamps.push(now);
+  const key = ip || "unknown";
+  let entry = perIpHourlyRuns.get(key);
+  if (!entry) {
+    entry = { custom: [], demo: [] };
+    perIpHourlyRuns.set(key, entry);
+  }
+  (isDemo ? entry.demo : entry.custom).push(now);
+}
+
+async function seedRunsIfMissing() {
+  await mkdir(runsDir, { recursive: true });
+  let files;
+  try {
+    files = await readdir(seedRunsDir);
+  } catch {
+    return;
+  }
+  for (const file of files) {
+    if (!file.endsWith(".json")) continue;
+    const target = path.join(runsDir, file);
+    try {
+      await access(target);
+      continue;
+    } catch {}
+    try {
+      await copyFile(path.join(seedRunsDir, file), target);
+    } catch {}
+  }
+}
 
 function isValidRunId(id) {
   return typeof id === "string" && /^[0-9A-Za-z._-]+$/.test(id);
@@ -360,14 +500,31 @@ async function listRuns() {
 }
 
 function writeSse(res, event) {
-  res.write(`event: ${event.type}\n`);
-  res.write(`data: ${JSON.stringify(event)}\n\n`);
+  const safeEvent = scrubValue(event);
+  res.write(`event: ${safeEvent.type}\n`);
+  res.write(`data: ${JSON.stringify(safeEvent)}\n\n`);
 }
+
+app.get("/api/health", (req, res) => {
+  res.json({
+    ok: true,
+    version: VERSION,
+    runsEnabled: RUNS_ENABLED,
+  });
+});
 
 app.post("/api/runs", runLimiter, async (req, res) => {
   const body = req.body ?? {};
   const spec = body.spec;
   const demo = body.demo;
+
+  if (!RUNS_ENABLED) {
+    return res.status(503).json({
+      error:
+        "New runs are temporarily disabled. History, reports, and verification remain available.",
+      runsEnabled: false,
+    });
+  }
 
   for (const field of FORBIDDEN_PATH_FIELDS) {
     if (Object.prototype.hasOwnProperty.call(body, field)) {
@@ -382,6 +539,11 @@ app.post("/api/runs", runLimiter, async (req, res) => {
     return res.status(400).json({ error: "spec must be at most 1500 characters." });
   }
 
+  const specCheck = validateSpecText(spec);
+  if (!specCheck.ok) {
+    return res.status(400).json({ error: specCheck.message });
+  }
+
   let seedContract;
   if (demo !== undefined) {
     if (typeof demo !== "string" || !Object.prototype.hasOwnProperty.call(DEMO_SEEDS, demo)) {
@@ -393,6 +555,13 @@ app.post("/api/runs", runLimiter, async (req, res) => {
   if (activeRun) {
     return res.status(409).json({ error: "A run is already in progress.", id: activeRun.id });
   }
+
+  const isDemo = demo !== undefined;
+  const limitBlock = getRunLimitBlock(req.ip, isDemo);
+  if (limitBlock) {
+    return res.status(429).json({ error: limitBlock.error });
+  }
+  recordRunStart(req.ip, isDemo);
 
   const cleanSpec = spec.trim();
   const run = {
@@ -566,6 +735,26 @@ app.get("/api/runs", async (req, res) => {
   res.json(list);
 });
 
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: "Not found." });
+});
+
+if (existsSync(webDistDir)) {
+  app.use(express.static(webDistDir));
+  app.use((req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") return next();
+    return res.sendFile(path.join(webDistDir, "index.html"));
+  });
+}
+
+app.use((error, req, res, next) => {
+  console.error("[FixLoop] Server error:", scrubText(error?.message || "Unknown error"));
+  if (res.headersSent) return next(error);
+  return res.status(500).json({ error: "Internal server error." });
+});
+
+await seedRunsIfMissing();
+
 app.listen(PORT, () => {
-  console.log(`fixloop server listening on http://localhost:${PORT}`);
+  console.log(`fixloop server listening on http://localhost:${PORT} (${NODE_ENV})`);
 });

@@ -90,7 +90,7 @@ Real and working:
 Not claimed:
 
 - It is not an audit and cannot prove a contract is safe.
-- There is no authentication; it is a local tool.
+- There is no authentication; hosted mode relies on abuse limits and is not attack-proof.
 - There is no mainnet deployment flow, fiat on-ramp, multi-user support, or formal verification.
 - A receipt only proves that the exact report hash existed at that time from that wallet; it does not prove the contract is safe.
 - There are no invented customers, partners, testimonials, or performance metrics.

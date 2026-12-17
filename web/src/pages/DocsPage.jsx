@@ -193,10 +193,10 @@ export default function DocsPage() {
           <div className="docs-content">
             <DocsSection id="overview" eyebrow="Overview" title="What FixLoop is">
               <p>
-                FixLoop is a local tool for turning a plain-English contract spec into a locked test
-                suite, a Solidity contract, and a breaker pass. The dashboard at{" "}
-                <Link to="/app">/app</Link> talks to an Express API on port 8787, which runs the
-                engine and streams Server-Sent Events back to the browser.
+                FixLoop turns a plain-English contract spec into a locked test suite, a Solidity
+                contract, and a breaker pass. It runs locally or can be hosted as one Express
+                service that serves the built web app and API on the same origin. The dashboard at{" "}
+                <Link to="/app">/app</Link> streams Server-Sent Events from the engine.
               </p>
               <p>
                 It is an AI-assisted first draft, not a security audit. The engine keeps proof of
@@ -462,30 +462,41 @@ export default function DocsPage() {
 
             <DocsSection id="api-reference" eyebrow="API reference" title="Real endpoints from server/server.js">
               <p>
-                Base URL: <code>http://localhost:8787</code>. CORS allows only{" "}
-                <code>http://localhost:5173</code>. JSON bodies are limited to 16 KB. There is no
-                authentication because this is a local tool, and the Fireworks key stays on the
-                server. Rate limits apply per IP: 120 requests per minute globally and 10{" "}
+                Base URL: same origin in production (Express serves the built web app and API) or{" "}
+                <code>http://localhost:8787</code> in development. CORS allows <code>ALLOWED_ORIGIN</code>{" "}
+                when set; otherwise same-origin and <code>http://localhost:5173</code> for development.
+                JSON bodies are limited to 16 KB. There is no authentication; hosted mode relies on
+                abuse limits and is not attack-proof. The Fireworks key stays on the server. Rate
+                limits apply per IP: 120 requests per minute globally and 10{" "}
                 <code>POST /api/runs</code> requests per minute.
+              </p>
+
+              <h3>GET /api/health</h3>
+              <p>
+                Returns <code>{`{ ok, version, runsEnabled }`}</code> and never any secret.
               </p>
 
               <h3>POST /api/runs</h3>
               <p>
                 Starts a run. Body: <code>{`{ "spec": "..." }`}</code> or{" "}
                 <code>{`{ "spec": "...", "demo": "vulnerable-vault" }`}</code>. The spec must be a
-                non-empty string of at most 1,500 characters. The only valid demo id is{" "}
-                <code>vulnerable-vault</code>, mapped by the server to{" "}
+                non-empty string of at most 1,500 characters. Specs containing obvious
+                instruction-injection or exfiltration content are rejected. The only valid demo id
+                is <code>vulnerable-vault</code>, mapped by the server to{" "}
                 <code>examples/VulnerableVault.sol</code>.
               </p>
               <CodeBlock title="curl · start a run" language="bash" code={CURL_START} />
               <CodeBlock title="curl · start the vulnerable-vault demo" language="bash" code={CURL_DEMO} />
               <p>
                 Returns HTTP 201 with <code>{`{ "id": "<run-id>" }`}</code>. Errors: HTTP 400 for an
-                empty or too-long spec, an unknown demo id, or any client-supplied path field
-                (<code>seedContract</code>, <code>seed</code>, <code>seedFile</code>,{" "}
-                <code>path</code>, <code>file</code>, <code>contractPath</code>); HTTP 409{" "}
-                <code>{`{ "error": "A run is already in progress.", "id": "<active-run-id>" }`}</code>{" "}
-                if a run is active.
+                empty or too-long spec, an unknown demo id, an injection-like spec, or any
+                client-supplied path field (<code>seedContract</code>, <code>seed</code>,{" "}
+                <code>seedFile</code>, <code>path</code>, <code>file</code>,{" "}
+                <code>contractPath</code>); HTTP 409 if a run is active; HTTP 429 when a per-IP
+                hourly limit (<code>MAX_CUSTOM_RUNS_PER_IP_PER_HOUR</code> default 3,{" "}
+                <code>MAX_DEMO_RUNS_PER_IP_PER_HOUR</code> default 6) or the global{" "}
+                <code>DAILY_RUN_CAP</code> (default 60) is reached; HTTP 503 when{" "}
+                <code>RUNS_ENABLED=false</code>.
               </p>
 
               <h3>GET /api/runs</h3>
@@ -599,10 +610,23 @@ export default function DocsPage() {
                 </li>
                 <li>Breaker rounds: maximum 3 (<code>MAX_BREAKER_ROUNDS</code>).</li>
                 <li>Active runs: 1 at a time; concurrent starts return HTTP 409.</li>
+                <li>
+                  Abuse limits: <code>MAX_CUSTOM_RUNS_PER_IP_PER_HOUR</code> default 3,{" "}
+                  <code>MAX_DEMO_RUNS_PER_IP_PER_HOUR</code> default 6,{" "}
+                  <code>DAILY_RUN_CAP</code> default 60. Over-limit starts return HTTP 429.
+                </li>
+                <li>
+                  <code>RUNS_ENABLED=false</code> refuses new runs with HTTP 503 while History,
+                  reports, and Verify remain available.
+                </li>
                 <li>JSON body limit: 16 KB.</li>
                 <li>Rate limiting: 120 requests per 60 seconds globally; 10 run starts per 60 seconds.</li>
+                <li>Hardhat child runs: 120-second timeout, process-tree kill, 100,000-character output cap.</li>
                 <li>SSE heartbeat: every 15 seconds for active streams.</li>
-                <li>Ports: backend 8787, Vite frontend 5173.</li>
+                <li>
+                  Hosting env: <code>PORT</code> (default 8787), <code>RUNS_DIR</code> (default{" "}
+                  <code>./runs</code>), <code>ALLOWED_ORIGIN</code>, <code>RUNS_ENABLED</code>.
+                </li>
                 <li>
                   Files: <code>contracts/Generated.sol</code>, <code>test/Generated.test.js</code>,{" "}
                   <code>test/Breaker.test.js</code>, saved logs in <code>runs/&lt;runId&gt;.json</code>.
@@ -615,9 +639,47 @@ export default function DocsPage() {
               <p>
                 The Fireworks key is read from <code>FIREWORKS_API_KEY</code> in <code>.env</code> on
                 the server. It is never sent to the browser, logged, or included in an event or API
-                response. There is no auth because this is a local tool; do not expose the server to
-                the public internet. CORS allows only <code>http://localhost:5173</code>.
+                response. In production Express serves <code>web/dist</code> and the API as one
+                service. There is no authentication; hosted mode relies on abuse limits and is not
+                attack-proof. The hosted demo's model key is temporary and will stop working after
+                the hackathon.
               </p>
+              <h3>Hosted mode and limits</h3>
+              <ul className="docs-list">
+                <li>
+                  One run at a time globally; over-limit starts return HTTP 429 with a plain
+                  explanation, and <code>RUNS_ENABLED=false</code> returns a friendly 503 while
+                  History, reports, and Verify keep working.
+                </li>
+                <li>
+                  Defaults: <code>MAX_CUSTOM_RUNS_PER_IP_PER_HOUR=3</code>,{" "}
+                  <code>MAX_DEMO_RUNS_PER_IP_PER_HOUR=6</code>, <code>DAILY_RUN_CAP=60</code>. The
+                  server trusts one proxy hop for client IPs.
+                </li>
+                <li>
+                  Hardhat compile/test runs with a scrubbed child environment: only allowlisted
+                  system variables are passed, never the Fireworks key, <code>FIXLOOP_*</code>,{" "}
+                  <code>DEPLOYER_PRIVATE_KEY</code>, or <code>ARC_RPC_URL</code>. Each run has a
+                  120-second timeout, kills the child process tree, and caps captured output.
+                </li>
+                <li>
+                  Specs that look like instruction-injection or exfiltration attempts are rejected.
+                  Generated tests are statically rejected and regenerated once if they contain{" "}
+                  <code>process.env</code>, <code>require("fs")</code>, <code>child_process</code>,{" "}
+                  <code>fetch(</code>, <code>http</code>, <code>https</code>, <code>net</code>, or{" "}
+                  <code>eval</code>.
+                </li>
+                <li>
+                  Outgoing SSE events, run logs, error messages, and reports are scrubbed for exact
+                  secret values. <code>GET /api/health</code> returns <code>ok</code>,{" "}
+                  <code>version</code>, and <code>runsEnabled</code> with no secrets.
+                </li>
+                <li>
+                  <code>ALLOWED_ORIGIN</code> configures the cross-origin browser origin; default is
+                  same-origin plus <code>http://localhost:5173</code> for development.{" "}
+                  <code>PORT</code> and <code>RUNS_DIR</code> are configurable.
+                </li>
+              </ul>
               <h3>Locked-test rule</h3>
               <p>
                 The engine verifies the locked test hash before every attempt. Contract repair

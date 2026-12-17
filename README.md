@@ -203,6 +203,58 @@ npm run web          # Vite dev server on http://localhost:5173
 npm run web:build    # Production frontend build
 ```
 
+## Hosted mode (single service)
+
+In production, Express serves `web/dist` and the API together. Build the frontend and start with:
+
+```bash
+npm run web:build
+NODE_ENV=production PORT=8787 RUNS_DIR=./runs ALLOWED_ORIGIN=https://your-domain.example node server/server.js
+```
+
+Routes such as `/docs`, `/app`, `/app/history`, `/app/verify`, and `/app/runs/:id/report` work on refresh through SPA fallback. The frontend uses relative `/api` URLs.
+
+Abuse limits (configurable by env):
+
+- `MAX_CUSTOM_RUNS_PER_IP_PER_HOUR` — default `3`
+- `MAX_DEMO_RUNS_PER_IP_PER_HOUR` — default `6`
+- `DAILY_RUN_CAP` — default `60`
+- `RUNS_ENABLED` — set `false` to refuse new runs with a friendly message while History, reports, and Verify still work
+- One run at a time globally; concurrent starts return HTTP 409
+- Over-limit starts return HTTP 429 with a plain explanation
+
+The server sets `trust proxy` to `1`, so per-IP limits use forwarded client IPs correctly behind one proxy. `GET /api/health` returns `{ ok, version, runsEnabled }` and never any secret.
+
+Security hardening in hosted mode:
+
+- Hardhat compile/test runs in a child process with a scrubbed environment: only allowlisted system variables such as `PATH`, `HOME`/`USERPROFILE`, `TEMP`, `NODE_ENV`, and Windows system paths are passed. Secrets (`FIREWORKS_API_KEY`, `FIXLOOP_*`, `DEPLOYER_PRIVATE_KEY`, `ARC_RPC_URL`) are not present in that environment.
+- Each Hardhat run has a 120-second timeout, kills the whole process tree on timeout, and caps captured output at 100,000 characters.
+- Obvious instruction-injection/exfiltration specs are rejected. Generated test files are statically rejected and regenerated once if they contain `process.env`, `require("fs")`, `child_process`, `fetch(`, `http`, `https`, `net`, or `eval`.
+- Outgoing SSE events, run logs, error messages, and reports are scrubbed for exact secret values.
+- At startup, missing files from `seed-runs/` are copied into `RUNS_DIR`.
+
+These protections are not attack-proof. There is no authentication, and the hosted demo's model key is temporary and will stop working after the hackathon.
+
+### Docker
+
+`VITE_REGISTRY_ADDRESS` is baked in at build time:
+
+```bash
+docker build \
+  --build-arg VITE_REGISTRY_ADDRESS=0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB \
+  -t fixloop .
+```
+
+```bash
+docker run --rm -p 8787:8787 \
+  -e RUNS_DIR=/data/runs \
+  -v fixloop-runs:/data/runs \
+  -e ALLOWED_ORIGIN=http://localhost:8787 \
+  fixloop
+```
+
+The image runs as the non-root `node` user, compiles Solidity during the build to cache the compiler, and starts with `node server/server.js`.
+
 ## API overview
 
 Base URL: `http://localhost:8787`
@@ -213,7 +265,9 @@ Base URL: `http://localhost:8787`
 - `GET /api/runs/:id/events` — Server-Sent Events stream with replay for late joiners
 - `GET /api/runs/:id/report` — normalized proof report with `reportCanonical` and `reportHash`
 
-There is no authentication because this is a local tool. Do not expose the server to the public internet. The Fireworks API key stays on the server and is never sent to the browser, logged, or included in events.
+The app can be hosted publicly as one Express service: Express serves the built `web/dist` app and the API on the same port, with SPA fallback for `/docs`, `/app`, `/app/history`, `/app/verify`, and report routes. The Fireworks API key stays on the server and is never sent to the browser, logged, or included in events.
+
+Hosted mode has no authentication. It relies on abuse limits, not user accounts: one run globally at a time, `MAX_CUSTOM_RUNS_PER_IP_PER_HOUR` (default 3), `MAX_DEMO_RUNS_PER_IP_PER_HOUR` (default 6), `DAILY_RUN_CAP` (default 60), and `RUNS_ENABLED` to disable new runs while History, reports, and Verify keep working. Over-limit starts return HTTP 429; disabled starts return HTTP 503. `GET /api/health` reports `{ ok, version, runsEnabled }`. `PORT`, `RUNS_DIR`, and `ALLOWED_ORIGIN` are configurable. Hardhat compile/test child processes get a scrubbed environment with no secrets, a 120-second timeout, process-tree kill, and capped output. These protections reduce casual abuse and accidental leakage but do not make the system attack-proof. The hosted demo's model key is temporary and will stop working after the hackathon.
 
 ## Proof report
 

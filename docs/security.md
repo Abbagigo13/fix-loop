@@ -1,6 +1,6 @@
 # Security and Limits
 
-FixLoop is a local, single-user, AI-assisted contract hardening tool. It is **not a security audit** and cannot prove a contract is safe.
+FixLoop is an AI-assisted contract hardening tool that can run locally or be hosted as one Express service. It is **not a security audit** and cannot prove a contract is safe.
 
 ## Key handling
 
@@ -8,12 +8,12 @@ FixLoop is a local, single-user, AI-assisted contract hardening tool. It is **no
 - The key stays on the server. It is never sent to the browser, written to run logs, included in SSE events, or returned by any API endpoint.
 - `.env` is ignored by `.gitignore`. `.env.example` contains placeholders only.
 - The frontend never asks for an API key.
-- Do not expose the backend to the public internet. There is no authentication because this is designed as a local tool.
+- The app can be hosted publicly as one Express service (API plus built web app). There is no authentication; public hosting relies on the abuse limits below. These protections are not attack-proof.
 
 ## Network and API hardening
 
-- Backend binds to port `8787`; Vite dev server runs on port `5173`.
-- CORS allows only `http://localhost:5173`.
+- Backend binds to `PORT` (default `8787`); Vite dev server runs on port `5173`.
+- CORS allows `ALLOWED_ORIGIN` when set; otherwise same-origin and `http://localhost:5173` for development.
 - JSON request bodies are limited to `16kb`.
 - Global rate limit: 120 requests per 60 seconds per IP.
 - `POST /api/runs` has an additional limit of 10 requests per 60 seconds per IP.
@@ -22,6 +22,25 @@ FixLoop is a local, single-user, AI-assisted contract hardening tool. It is **no
 - `POST /api/runs` validates that `spec` is a non-empty string of at most 1,500 characters.
 - Client-supplied file paths are rejected. Fields such as `seedContract`, `seed`, `seedFile`, `path`, `file`, and `contractPath` return HTTP 400.
 - The only demo seed is the fixed allowlist mapping `demo: "vulnerable-vault"` → `examples/VulnerableVault.sol`.
+
+## Hosted mode and abuse limits
+
+- In production, Express serves `web/dist` and falls back to `index.html` for React Router routes such as `/docs`, `/app`, `/app/history`, and `/app/verify`.
+- `ALLOWED_ORIGIN` configures the allowed cross-origin browser origin. By default, same-origin and `http://localhost:5173` are allowed for development.
+- `PORT` configures the listen port (default `8787`). `RUNS_DIR` configures the run-log directory (default `./runs`) for a persistent volume.
+- `RUNS_ENABLED=false` refuses new runs with a friendly message while History, reports, and Verify continue to work.
+- Abuse limits are configurable by env vars with safe defaults:
+  - `MAX_CUSTOM_RUNS_PER_IP_PER_HOUR=3`
+  - `MAX_DEMO_RUNS_PER_IP_PER_HOUR=6`
+  - `DAILY_RUN_CAP=60`
+- One run at a time globally is still enforced; a concurrent start returns HTTP 409. Over-limit requests return HTTP 429 with a plain explanation.
+- The server trusts one proxy hop (`app.set("trust proxy", 1)`) so per-IP limits use the forwarded client IP correctly.
+- Hardhat compile and test runs as a child process with a scrubbed environment: only allowlisted system variables such as `PATH`, `HOME`/`USERPROFILE`, `TEMP`, `NODE_ENV`, and Windows system paths are passed. `FIREWORKS_API_KEY`, `FIXLOOP_*`, `DEPLOYER_PRIVATE_KEY`, `ARC_RPC_URL`, and other secrets are never present in that child environment.
+- Each Hardhat run has a 120-second timeout. On timeout, the child process tree is killed and captured output is capped at 100,000 characters.
+- Specs that look like instruction-injection or exfiltration attempts are rejected with a friendly message. Generated test files are statically checked for `process.env`, `require("fs")`, `child_process`, `fetch(`, `http`, `https`, `net`, and `eval`; a forbidden file is regenerated once.
+- Outgoing SSE events, run logs, error messages, and reports pass through a secret scrubber that masks exact matches of the key values.
+
+These protections reduce casual abuse and accidental leakage. They do **not** make the system attack-proof, prevent every prompt-injection variant, or guarantee model output is safe. The hosted demo's model key is temporary and will stop working after the hackathon.
 
 ## Locked-test rule
 

@@ -8,7 +8,7 @@ import HistoryView from "../components/HistoryView.jsx";
 import ReportPage from "./ReportPage.jsx";
 import VerifyPage from "./VerifyPage.jsx";
 import Toasts from "../components/Toasts.jsx";
-import { API_BASE, DEMO_SPEC, EVENT_TYPES, apiGetRun, apiGetRuns, apiStartRun } from "../api.js";
+import { DEMO_SPEC, EVENT_TYPES, apiGetHealth, apiGetRun, apiGetRuns, apiStartRun } from "../api.js";
 import { eventsFromRecord } from "../utils/runData.js";
 import { usePageMeta } from "../utils/usePageMeta.js";
 
@@ -61,6 +61,8 @@ export default function DashboardApp() {
   );
 
   const [serverOnline, setServerOnline] = useState(null);
+  const [runsEnabled, setRunsEnabled] = useState(true);
+  const [runLimitMessage, setRunLimitMessage] = useState("");
   const [runs, setRuns] = useState([]);
   const [runsLoading, setRunsLoading] = useState(true);
   const [runsError, setRunsError] = useState("");
@@ -105,11 +107,25 @@ export default function DashboardApp() {
     }
   }, []);
 
+  const loadHealth = useCallback(async () => {
+    try {
+      const health = await apiGetHealth();
+      setRunsEnabled(health?.runsEnabled !== false);
+      setServerOnline(true);
+    } catch {
+      setServerOnline(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadRuns();
-    const interval = setInterval(() => loadRuns({ silent: true }), 15000);
+    loadHealth();
+    const interval = setInterval(() => {
+      loadRuns({ silent: true });
+      loadHealth();
+    }, 15000);
     return () => clearInterval(interval);
-  }, [loadRuns]);
+  }, [loadRuns, loadHealth]);
 
   useEffect(() => {
     if (isHistory) {
@@ -275,6 +291,7 @@ export default function DashboardApp() {
         streamError: "",
         resultEvent: null,
       });
+      setRunLimitMessage("");
       navigate("/app");
       pushToast("info", "Run started", "Streaming live events from the engine.");
     } catch (error) {
@@ -282,6 +299,19 @@ export default function DashboardApp() {
         const message = "Another run is already in progress. Please wait for it to finish.";
         setFormError(message);
         pushToast("info", "Run already in progress", message);
+      } else if (error.status === 429) {
+        const message = error.message || "Run limit reached. Please try again later.";
+        setFormError(message);
+        setRunLimitMessage(message);
+        pushToast("error", "Run limit reached", message);
+      } else if (error.status === 503) {
+        const message =
+          error.message ||
+          "New runs are temporarily disabled. History, reports, and verification remain available.";
+        setFormError(message);
+        setRunLimitMessage(message);
+        setRunsEnabled(false);
+        pushToast("info", "Runs disabled", message);
       } else {
         const message = error.message || "Could not start the run.";
         setFormError(message);
@@ -331,7 +361,7 @@ export default function DashboardApp() {
                 <div className="inline-alert" role="alert" style={{ marginBottom: 20 }}>
                   <AlertTriangle size={16} aria-hidden="true" />
                   <span style={{ flex: 1 }}>
-                    Cannot reach the FixLoop server at {API_BASE}. Start it with{" "}
+                    Cannot reach the FixLoop server. Start it with{" "}
                     <code>npm run server</code>.
                   </span>
                   <button
@@ -342,6 +372,23 @@ export default function DashboardApp() {
                     <RefreshCw size={13} />
                     Retry
                   </button>
+                </div>
+              ) : null}
+
+              {!runsEnabled ? (
+                <div className="inline-alert is-warning" role="status" style={{ marginBottom: 20 }}>
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <span>
+                    New runs are temporarily disabled. History, reports, and verification remain
+                    available.
+                  </span>
+                </div>
+              ) : null}
+
+              {runsEnabled && runLimitMessage ? (
+                <div className="inline-alert is-warning" role="status" style={{ marginBottom: 20 }}>
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <span>{runLimitMessage}</span>
                 </div>
               ) : null}
 
@@ -359,6 +406,7 @@ export default function DashboardApp() {
                       startRun({ spec: DEMO_SPEC, demo: "vulnerable-vault" });
                     }}
                     activeRunRunning={activeRunRunning}
+                    runsDisabled={!runsEnabled}
                     formError={formError}
                   />
                 </div>

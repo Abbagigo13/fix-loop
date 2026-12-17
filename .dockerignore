@@ -1,0 +1,10 @@
+node_modules
+web/node_modules
+runs
+.env
+web/.env
+.git
+artifacts
+cache
+types
+web/dist

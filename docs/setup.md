@@ -1,6 +1,6 @@
 # Setup Guide
 
-This project is designed to run locally on Windows with Git Bash (it also works on macOS/Linux with the same commands).
+This project runs locally on Windows with Git Bash (it also works on macOS/Linux with the same commands) and can be hosted as one Express service. See the hosted/production section below.
 
 ## Requirements
 
@@ -204,3 +204,51 @@ Use Node.js 24. The project was built and tested with Hardhat 3.25, ethers 6, Re
 - `runs/` — saved run JSON records (ignored by git)
 - `web/src/styles/tokens.css` — shared design tokens
 - `docs/sample-report.json` — real proof report for run `2026-12-16T09-11-24-207Z`
+
+## 9. Hosted / production mode
+
+Build the frontend first:
+
+```bash
+npm run web:build
+```
+
+Then run Express in production mode. It serves `web/dist` and the API on one port, with SPA fallback for `/docs`, `/app`, `/app/history`, `/app/verify`, and report routes:
+
+```bash
+NODE_ENV=production PORT=8787 RUNS_DIR=./runs ALLOWED_ORIGIN=http://localhost:8787 node server/server.js
+```
+
+Use `ALLOWED_ORIGIN` for the public browser origin if it differs from the server origin. Available hosting env vars:
+
+- `PORT` — listen port (default `8787`)
+- `RUNS_DIR` — run-log directory (default `./runs`), useful for a persistent volume
+- `ALLOWED_ORIGIN` — allowed cross-origin browser origin (default same-origin and `http://localhost:5173`)
+- `RUNS_ENABLED` — set to `false` to refuse new runs while keeping History, reports, and Verify working
+- `MAX_CUSTOM_RUNS_PER_IP_PER_HOUR` — default `3`
+- `MAX_DEMO_RUNS_PER_IP_PER_HOUR` — default `6`
+- `DAILY_RUN_CAP` — default `60`
+
+At startup, missing files from `seed-runs/` are copied into `RUNS_DIR` so the two demo runs remain available. Hardhat child processes run with a scrubbed environment (no `FIREWORKS_API_KEY`, `FIXLOOP_*`, `DEPLOYER_PRIVATE_KEY`, or `ARC_RPC_URL`), a 120-second timeout, a process-tree kill on timeout, and capped output. The hosted demo's model key is temporary and will stop working after the hackathon.
+
+### Docker
+
+`VITE_REGISTRY_ADDRESS` is read by Vite at build time, so pass it as a Docker build argument:
+
+```bash
+docker build \
+  --build-arg VITE_REGISTRY_ADDRESS=0x7A22a4e39aeE6f600a337646DeA3B8b7f23cD2eB \
+  -t fixloop .
+```
+
+Run as a non-root user with a persistent runs volume:
+
+```bash
+docker run --rm -p 8787:8787 \
+  -e RUNS_DIR=/data/runs \
+  -v fixloop-runs:/data/runs \
+  -e ALLOWED_ORIGIN=http://localhost:8787 \
+  fixloop
+```
+
+The container start command is `node server/server.js`.

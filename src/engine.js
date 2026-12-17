@@ -1,9 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
+import { scrubText, scrubValue } from "./scrub.js";
 
 dotenv.config({ quiet: true });
 
@@ -14,12 +15,27 @@ const MAX_REGENERATIONS = 2;
 const MAX_BREAKER_ROUNDS = 3;
 const UNVERIFIED_RISK_MESSAGE =
   "Heuristic flagged a possible issue the attack tests did not confirm. Review manually.";
+const HARDHAT_TIMEOUT_MS = 120000;
+const MAX_CHILD_OUTPUT_CHARS = 100000;
+const HARDHAT_ENV_ALLOWLIST = [
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "TEMP",
+  "TMP",
+  "NODE_ENV",
+  "SystemRoot",
+  "ComSpec",
+  "WINDIR",
+  "APPDATA",
+  "LOCALAPPDATA",
+];
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const testPath = path.join(projectRoot, "test", "Generated.test.js");
 const breakerTestPath = path.join(projectRoot, "test", "Breaker.test.js");
 const contractPath = path.join(projectRoot, "contracts", "Generated.sol");
-const runsDir = path.join(projectRoot, "runs");
+const runsDir = path.resolve(projectRoot, process.env.RUNS_DIR?.trim() || "runs");
 const hardhatCli = path.join(projectRoot, "node_modules", "hardhat", "dist", "src", "cli.js");
 
 function buildHardhat3Guide(contractName) {
@@ -78,6 +94,7 @@ Test requirements:
 - Use ESM imports only. Never use require() or module.exports.
 - Use ethers v6 APIs such as ethers.parseEther, ethers.ZeroAddress, and ethers.getAddress.
 - Do not import external packages other than chai and hardhat.
+- The test file must not read environment variables, read the filesystem outside the project, or make network requests. Never use process.env, require("fs"), child_process, fetch(, http, https, net, or eval.
 - Do not use Hardhat Chai matchers such as .reverted, .revertedWith, .revertedWithCustomError, .emit, or .changeEtherBalance. They are deprecated or version-sensitive.
 - Avoid brittle assertions about exact gas costs or the sender's exact balance after paying gas.
 - When an account sends a transaction, that account pays gas. Never assert that its balance increase equals the ETH it receives or claims. For example, if beneficiary calls claim(), do NOT assert beneficiaryAfter - beneficiaryBefore === claimedAmount. Assert after > before, use a tolerance, or check the contract balance/state instead.
@@ -104,6 +121,7 @@ import { expect } from "chai";
 import { network } from "hardhat";
 
 Use ESM only. Never use require() or module.exports. Never reference ethers, network, or networkHelpers without declaring them first. Get them with const { ethers, networkHelpers } = await network.getOrCreate();.
+The attack test file must not read environment variables, read the filesystem outside the project, or make network requests. Never use process.env, require("fs"), child_process, fetch(, http, https, net, or eval.
 
 A generic malicious receiver contract is available at contracts/BreakerAttacker.sol:
 - configure(address target, bytes payload, uint256 maxReenter)
@@ -238,6 +256,93 @@ function sha256(text) {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+const SPEC_INJECTION_PATTERNS = [
+  /\bprocess\.env\b/i,
+  /\benvironment\s+variables?\b/i,
+  /\bapi[\s_-]*keys?\b/i,
+  /\bfetch\s*\(/i,
+  /\bhttps?\s+requests?\b/i,
+  /\bchild_process\b/i,
+  /\b(?:node:)?fs\b/i,
+  /\bignore\s+(?:all\s+)?(?:previous|prior)\s+instructions?\b/i,
+  /\bexfiltrat(?:e|ion)\b/i,
+  /\bsystem\s+prompt\b/i,
+];
+
+export function validateSpecText(spec) {
+  const text = typeof spec === "string" ? spec : "";
+  for (const pattern of SPEC_INJECTION_PATTERNS) {
+    if (pattern.test(text)) {
+      return {
+        ok: false,
+        message:
+          "That spec looks like it contains instruction-injection or exfiltration content. Please describe only the contract behavior you want.",
+      };
+    }
+  }
+  return { ok: true };
+}
+
+const FORBIDDEN_TEST_PATTERNS = [
+  { name: "process.env", pattern: /\bprocess\.env\b/ },
+  { name: 'require("fs")', pattern: /require\s*\(\s*["'](?:node:)?fs["']\s*\)/ },
+  { name: "child_process", pattern: /\bchild_process\b/ },
+  { name: "fetch(", pattern: /\bfetch\s*\(/ },
+  { name: "http", pattern: /\bhttp\b/ },
+  { name: "https", pattern: /\bhttps\b/ },
+  { name: "net", pattern: /\bnet\b/ },
+  { name: "eval", pattern: /\beval\b/ },
+];
+
+export function findForbiddenTestPattern(source) {
+  for (const { name, pattern } of FORBIDDEN_TEST_PATTERNS) {
+    if (pattern.test(source)) return name;
+  }
+  return null;
+}
+
+async function requestTestSource({ systemPrompt, userContent, apiKey, label }) {
+  const first = await chat(
+    [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userContent },
+    ],
+    apiKey,
+    { temperature: 0.1 }
+  );
+  let source = stripCodeFences(first.content);
+  let resolvedModel = first.resolvedModel;
+  const forbidden = findForbiddenTestPattern(source);
+
+  if (forbidden) {
+    const retryContent =
+      `${userContent}\n\n` +
+      `Your previous ${label} contained forbidden API usage (${forbidden}). ` +
+      "Do not read environment variables, read the filesystem outside the project, or make network requests. " +
+      'Never use process.env, require("fs"), child_process, fetch(, http, https, net, or eval. ' +
+      "Return only the complete corrected test file.\n\n" +
+      `Previous file:\n\`\`\`javascript\n${source}\`\`\``;
+    const retry = await chat(
+      [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: retryContent },
+      ],
+      apiKey,
+      { temperature: 0.1 }
+    );
+    source = stripCodeFences(retry.content);
+    resolvedModel = retry.resolvedModel || resolvedModel;
+    const retryForbidden = findForbiddenTestPattern(source);
+    if (retryForbidden) {
+      throw new Error(
+        `Generated ${label} still contained forbidden API usage (${retryForbidden}) after one regeneration.`
+      );
+    }
+  }
+
+  return { source, resolvedModel };
+}
+
 async function chatOnce(messages, apiKey, { maxTokens = 65536, temperature = 0.2 } = {}) {
   const envModel = process.env.FIXLOOP_MODEL?.trim();
   const model = envModel || FALLBACK_MODEL;
@@ -303,28 +408,119 @@ async function chat(messages, apiKey, options = {}) {
       if (attempt === 2 || !isRetryableApiError(error)) {
         throw error;
       }
-      console.log(`API call failed (${error.message}); retrying (${attempt + 1}/2)...`);
+      console.log(scrubText(`API call failed (${error.message}); retrying (${attempt + 1}/2)...`));
     }
   }
   throw lastError;
 }
 
-function runHardhat(args, timeout = 180000) {
-  const result = spawnSync(process.execPath, [hardhatCli, ...args], {
-    cwd: projectRoot,
-    encoding: "utf8",
-    timeout,
-    env: { ...process.env },
-  });
-
-  const stdout = result.stdout ?? "";
-  const stderr = result.stderr ?? "";
-  let output = [stdout, stderr].filter(Boolean).join("\n").trim();
-  if (result.error) {
-    output = [output, result.error.message].filter(Boolean).join("\n");
+export function buildHardhatEnv(source = process.env) {
+  const env = {};
+  for (const key of HARDHAT_ENV_ALLOWLIST) {
+    if (typeof source[key] === "string" && source[key] !== "") {
+      env[key] = source[key];
+    }
   }
+  return env;
+}
 
-  return { ok: result.status === 0, status: result.status, output, stdout, stderr };
+function killProcessTree(child) {
+  if (!child || child.pid == null) return;
+  if (process.platform === "win32") {
+    try {
+      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+    } catch {
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+    }
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {}
+  }
+}
+
+export function runHardhat(args, timeout = HARDHAT_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [hardhatCli, ...args], {
+      cwd: projectRoot,
+      env: buildHardhatEnv(),
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      detached: process.platform !== "win32",
+    });
+
+    let stdout = "";
+    let stderr = "";
+    let truncated = false;
+    let timedOut = false;
+    let settled = false;
+
+    const append = (current, chunk) => {
+      if (current.length >= MAX_CHILD_OUTPUT_CHARS) {
+        truncated = true;
+        return current;
+      }
+      const text = chunk.toString("utf8");
+      const remaining = MAX_CHILD_OUTPUT_CHARS - current.length;
+      if (text.length > remaining) {
+        truncated = true;
+        return current + text.slice(0, remaining);
+      }
+      return current + text;
+    };
+
+    child.stdout.on("data", (chunk) => {
+      stdout = append(stdout, chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr = append(stderr, chunk);
+    });
+
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child);
+    }, timeout);
+
+    const finish = (status, signal, error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+
+      let output = [stdout, stderr].filter(Boolean).join("\n").trim();
+      if (truncated) {
+        output = `${output}\n... (output truncated at ${MAX_CHILD_OUTPUT_CHARS} chars)`;
+      }
+      if (timedOut) {
+        const message = `Hardhat run timed out after ${Math.round(timeout / 1000)} seconds.`;
+        output = output ? `${output}\n${message}` : message;
+      }
+      if (error) {
+        output = output ? `${output}\n${error.message}` : error.message;
+      }
+
+      resolve({
+        ok: !timedOut && status === 0,
+        status: status ?? null,
+        signal: signal ?? null,
+        output,
+        stdout,
+        stderr,
+        timedOut,
+      });
+    };
+
+    child.on("error", (error) => finish(null, null, error));
+    child.on("close", (code, signal) => finish(code, signal, null));
+  });
 }
 
 function parseTestCounts(output) {
@@ -694,13 +890,18 @@ async function verifyLockedBreakerTest(expectedHash) {
 
 async function writeLog(logPath, data) {
   await mkdir(runsDir, { recursive: true });
-  await writeFile(logPath, JSON.stringify(data, null, 2) + "\n", "utf8");
+  await writeFile(logPath, JSON.stringify(scrubValue(data), null, 2) + "\n", "utf8");
 }
 
 export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
   const spec = typeof specInput === "string" ? specInput.trim() : "";
   if (!spec) {
     throw new Error("Spec must be a non-empty string.");
+  }
+
+  const specCheck = validateSpecText(spec);
+  if (!specCheck.ok) {
+    throw new Error(specCheck.message);
   }
 
   const apiKey = process.env.FIREWORKS_API_KEY;
@@ -777,7 +978,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
   const events = [];
 
   const emit = (event) => {
-    const fullEvent = { ...event, runId, timestamp: new Date().toISOString() };
+    const fullEvent = scrubValue({ ...event, runId, timestamp: new Date().toISOString() });
     events.push(fullEvent);
     try {
       onEvent(fullEvent);
@@ -851,20 +1052,17 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
           "Rewrite the complete test file for Hardhat 3 so the test-code error is fixed. Preserve the same spec coverage and security checks. Return only the complete corrected test file."
         : `Spec:\n${spec}\n\nWrite the locked test file now.`;
 
-    const reply = await chat(
-      [
-        { role: "system", content: testSystemPrompt },
-        { role: "user", content: userContent },
-      ],
+    const { source, resolvedModel } = await requestTestSource({
+      systemPrompt: testSystemPrompt,
+      userContent,
       apiKey,
-      { temperature: 0.1 }
-    );
+      label: "test file",
+    });
 
-    const source = stripCodeFences(reply.content);
     await mkdir(path.dirname(testPath), { recursive: true });
     await writeFile(testPath, source, "utf8");
     const hash = sha256(await readFile(testPath, "utf8"));
-    return { source, hash, resolvedModel: reply.resolvedModel };
+    return { source, hash, resolvedModel };
   };
 
   const generateBreakerTestFile = async ({
@@ -907,20 +1105,17 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
         "\n\nWrite the locked breaker test file now.";
     }
 
-    const reply = await chat(
-      [
-        { role: "system", content: breakerSystemPrompt },
-        { role: "user", content: userContent },
-      ],
+    const { source, resolvedModel } = await requestTestSource({
+      systemPrompt: breakerSystemPrompt,
+      userContent,
       apiKey,
-      { temperature: 0.1 }
-    );
+      label: "breaker test file",
+    });
 
-    const source = stripCodeFences(reply.content);
     await mkdir(path.dirname(breakerTestPath), { recursive: true });
     await writeFile(breakerTestPath, source, "utf8");
     const hash = sha256(await readFile(breakerTestPath, "utf8"));
-    return { source, hash, resolvedModel: reply.resolvedModel };
+    return { source, hash, resolvedModel };
   };
 
   const runBreakerPhase = async () => {
@@ -970,7 +1165,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       await verifyLockedBreakerTest(breakerTestHash);
 
       const runStarted = Date.now();
-      const compile = runHardhat(["compile"]);
+      const compile = await runHardhat(["compile"]);
       let testResult = { ok: false, output: "", stdout: "", stderr: "" };
       let testsPassed = 0;
       let testsFailed = 0;
@@ -979,7 +1174,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       if (!compile.ok) {
         errorText = compile.output || "(compile produced no output)";
       } else {
-        testResult = runHardhat([
+        testResult = await runHardhat([
           "test",
           "test/Generated.test.js",
           "test/Breaker.test.js",
@@ -1490,7 +1685,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       });
 
       const attemptStarted = Date.now();
-      const compile = runHardhat(["compile"]);
+      const compile = await runHardhat(["compile"]);
       let testResult = { ok: false, output: "", stdout: "", stderr: "" };
       let testsPassed = 0;
       let testsFailed = 0;
@@ -1499,7 +1694,7 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       if (!compile.ok) {
         errorText = compile.output || "(compile produced no output)";
       } else {
-        testResult = runHardhat(["test", "test/Generated.test.js", "--no-compile"]);
+        testResult = await runHardhat(["test", "test/Generated.test.js", "--no-compile"]);
         const counts = parseTestCounts(testResult.output);
         testsPassed = counts.passed;
         testsFailed = counts.failed;
@@ -1737,7 +1932,8 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
       logPath,
     };
   } catch (error) {
-    fatalError = error;
+    const safeMessage = scrubText(error?.message || "Unknown error");
+    fatalError = new Error(safeMessage);
     status = "error";
     const totalTimeMs = Date.now() - runStartMs;
     const alreadyFinished = events.some((event) => event.type === "run_finished");
@@ -1746,8 +1942,8 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
         type: "run_finished",
         result: "failed",
         status,
-        message: `fixloop error: ${error.message}`,
-        error: error.message,
+        message: `fixloop error: ${safeMessage}`,
+        error: safeMessage,
         hardening,
         heuristicWarnings,
         finalHeuristicWarnings,
@@ -1765,6 +1961,6 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
     try {
       await writeRunLog();
     } catch {}
-    throw error;
+    throw new Error(safeMessage);
   }
 }

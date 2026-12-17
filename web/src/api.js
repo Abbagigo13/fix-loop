@@ -1,4 +1,4 @@
-export const API_BASE = "http://localhost:8787";
+export const API_BASE = "";
 
 export const DEMO_SPEC =
   "A vault where users deposit ETH and can withdraw only their own balance, never more than they deposited, and other users' funds can never be taken.";
@@ -40,6 +40,14 @@ async function readJson(response) {
   } catch {
     return null;
   }
+}
+
+export async function apiGetHealth() {
+  const response = await fetch(`${API_BASE}/api/health`, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(`Server returned ${response.status}`);
+  }
+  return response.json();
 }
 
 export async function apiGetRuns() {
