@@ -1,4 +1,11 @@
-export const API_BASE = "";
+export function apiUrl(pathname) {
+  const normalized = pathname.startsWith("/") ? pathname : `/${pathname}`;
+  return `/api${normalized}`;
+}
+
+export function apiEventsUrl(runId) {
+  return apiUrl(`/runs/${encodeURIComponent(runId)}/events`);
+}
 
 export const DEMO_SPEC =
   "A vault where users deposit ETH and can withdraw only their own balance, never more than they deposited, and other users' funds can never be taken.";
@@ -43,7 +50,7 @@ async function readJson(response) {
 }
 
 export async function apiGetHealth() {
-  const response = await fetch(`${API_BASE}/api/health`, { cache: "no-store" });
+  const response = await fetch(apiUrl("/health"), { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`Server returned ${response.status}`);
   }
@@ -51,7 +58,7 @@ export async function apiGetHealth() {
 }
 
 export async function apiGetRuns() {
-  const response = await fetch(`${API_BASE}/api/runs`, { cache: "no-store" });
+  const response = await fetch(apiUrl("/runs"), { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`Server returned ${response.status}`);
   }
@@ -59,7 +66,7 @@ export async function apiGetRuns() {
 }
 
 export async function apiGetRun(id) {
-  const response = await fetch(`${API_BASE}/api/runs/${encodeURIComponent(id)}`, {
+  const response = await fetch(apiUrl(`/runs/${encodeURIComponent(id)}`), {
     cache: "no-store",
   });
   const data = await readJson(response);
@@ -70,10 +77,9 @@ export async function apiGetRun(id) {
 }
 
 export async function apiGetReport(id) {
-  const response = await fetch(
-    `${API_BASE}/api/runs/${encodeURIComponent(id)}/report`,
-    { cache: "no-store" }
-  );
+  const response = await fetch(apiUrl(`/runs/${encodeURIComponent(id)}/report`), {
+    cache: "no-store",
+  });
   const data = await readJson(response);
   if (!response.ok) {
     const error = new Error(data?.error || `Server returned ${response.status}`);
@@ -86,7 +92,7 @@ export async function apiGetReport(id) {
 
 export async function apiStartRun({ spec, demo }) {
   const payload = demo ? { spec, demo } : { spec };
-  const response = await fetch(`${API_BASE}/api/runs`, {
+  const response = await fetch(apiUrl("/runs"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

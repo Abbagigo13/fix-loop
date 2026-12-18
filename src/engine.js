@@ -893,6 +893,262 @@ async function writeLog(logPath, data) {
   await writeFile(logPath, JSON.stringify(scrubValue(data), null, 2) + "\n", "utf8");
 }
 
+function fakeRunEnabled() {
+  if (process.env.NODE_ENV === "production") return false;
+  return process.env.FIXLOOP_FAKE_RUN === "1";
+}
+
+async function runFakeFixLoop(spec, onEvent = () => {}, options = {}) {
+  const startedAt = new Date().toISOString();
+  const runStartMs = Date.now();
+  const runId = `${startedAt.replace(/[:.]/g, "-")}-fake`;
+  const logPath = path.join(runsDir, `${runId}.json`);
+
+  let seedSource = null;
+  let seedRelative = null;
+  let contractName = "Generated";
+  if (options.seedContract) {
+    const seedPath = path.resolve(process.cwd(), options.seedContract);
+    try {
+      seedSource = await readFile(seedPath, "utf8");
+      seedRelative = path.relative(projectRoot, seedPath);
+      const seedMatch = seedSource.match(/\bcontract\s+([A-Za-z_][A-Za-z0-9_]*)/);
+      if (seedMatch) contractName = seedMatch[1];
+    } catch {}
+  }
+
+  const seeded = Boolean(seedSource);
+  const contractSource =
+    seedSource ||
+    `// SPDX-License-Identifier: MIT\npragma solidity ^0.8.20;\n\ncontract ${contractName} {\n    // Fake E2E result. No compiler or model was called.\n}\n`;
+  const testHash = sha256(`fake-test-${runId}`);
+  const breakerTestHash = sha256(`fake-breaker-test-${runId}`);
+  const model = "fake-e2e";
+  const events = [];
+
+  const emit = (event) => {
+    const fullEvent = scrubValue({ ...event, runId, timestamp: new Date().toISOString() });
+    events.push(fullEvent);
+    try {
+      onEvent(fullEvent);
+    } catch {}
+  };
+
+  emit({
+    type: "run_started",
+    spec,
+    seeded,
+    seedFile: seedRelative,
+    contractName,
+    model,
+    requestedModel: model,
+    modelSource: "fake",
+    maxAttempts: MAX_ATTEMPTS,
+    maxTestRegenerations: MAX_REGENERATIONS,
+    startedAt,
+  });
+  emit({
+    type: "tests_generated",
+    hash: testHash,
+    testFile: "test/Generated.test.js",
+    model,
+    regeneration: 0,
+  });
+  emit({
+    type: "contract_generated",
+    file: "contracts/Generated.sol",
+    model: seeded ? null : model,
+    requestedModel: model,
+    reason: seeded ? "seed" : "initial",
+    attempt: null,
+    seeded,
+    source: seedRelative,
+  });
+  emit({ type: "attempt_started", attempt: 1, testHash, model });
+
+  const attemptDurationMs = Math.max(1, Date.now() - runStartMs);
+  const attemptDurationSeconds = Number((attemptDurationMs / 1000).toFixed(2));
+  emit({
+    type: "attempt_result",
+    attempt: 1,
+    contractAttempt: 1,
+    countedAsContractAttempt: true,
+    maxAttempts: MAX_ATTEMPTS,
+    compileOk: true,
+    passed: 2,
+    failed: 0,
+    success: true,
+    classification: "pass",
+    stuck: false,
+    timeTakenMs: attemptDurationMs,
+    timeTakenSeconds: attemptDurationSeconds,
+    error: "",
+    model,
+    requestedModel: model,
+  });
+  emit({
+    type: "breaker_started",
+    maxRounds: MAX_BREAKER_ROUNDS,
+    maxTestRegenerations: MAX_REGENERATIONS,
+    testFile: "test/Breaker.test.js",
+    model,
+    heuristicWarnings: [],
+  });
+  emit({
+    type: "breaker_tests_generated",
+    hash: breakerTestHash,
+    testFile: "test/Breaker.test.js",
+    model,
+    regeneration: 0,
+  });
+  emit({
+    type: "breaker_result",
+    round: 1,
+    maxRounds: MAX_BREAKER_ROUNDS,
+    findings: 0,
+    passed: 2,
+    failed: 0,
+    compileOk: true,
+    success: true,
+    timeTakenMs: attemptDurationMs,
+    timeTakenSeconds: attemptDurationSeconds,
+    error: "",
+    model,
+  });
+  emit({
+    type: "breaker_finished",
+    status: "no_findings",
+    rounds: 1,
+    maxRounds: MAX_BREAKER_ROUNDS,
+    findings: 0,
+    fixedFindings: 0,
+    unresolvedFindings: 0,
+    heuristicWarnings: [],
+    finalHeuristicWarnings: [],
+    message: "Fake E2E run: breaker found no findings.",
+    model,
+  });
+
+  const totalTimeMs = Math.max(1, Date.now() - runStartMs);
+  const totalTimeSeconds = Number((totalTimeMs / 1000).toFixed(2));
+  const result = "passed";
+  const message = "RESULT: PASSED on attempt 1/6. (fake E2E run)";
+  emit({
+    type: "run_finished",
+    result,
+    status: "passed",
+    message,
+    hardening: "no_findings",
+    heuristicWarnings: [],
+    finalHeuristicWarnings: [],
+    testHash,
+    contractSource,
+    attemptsUsed: 1,
+    maxAttempts: MAX_ATTEMPTS,
+    totalTimeMs,
+    totalTimeSeconds,
+    model,
+    requestedModel: model,
+    logFile: path.relative(projectRoot, logPath),
+  });
+
+  await writeLog(logPath, {
+    runId,
+    startedAt,
+    spec,
+    seeded,
+    seedFile: seedRelative,
+    contractName,
+    model,
+    requestedModel: model,
+    modelSource: "fake",
+    maxAttempts: MAX_ATTEMPTS,
+    maxTestRegenerations: MAX_REGENERATIONS,
+    testFile: "test/Generated.test.js",
+    initialTestHash: testHash,
+    testHash,
+    contractFile: "contracts/Generated.sol",
+    contractSource,
+    status: "passed",
+    result,
+    hardening: "no_findings",
+    heuristicWarnings: [],
+    finalHeuristicWarnings: [],
+    attemptsUsed: 1,
+    totalTimeMs,
+    totalTimeSeconds,
+    tests_regenerated: [],
+    attempts: [
+      {
+        attempt: 1,
+        contractAttempt: 1,
+        countedAsContractAttempt: true,
+        classification: "pass",
+        stuck: false,
+        compileOk: true,
+        testsPassed: 2,
+        testsFailed: 0,
+        errorText: "",
+        timeTakenMs: attemptDurationMs,
+        timeTakenSeconds: attemptDurationSeconds,
+        model,
+        requestedModel: model,
+        compileOutput: "",
+        testOutput: "",
+      },
+    ],
+    breaker: {
+      status: "no_findings",
+      rounds: 1,
+      maxRounds: MAX_BREAKER_ROUNDS,
+      testFile: "test/Breaker.test.js",
+      initialTestHash: breakerTestHash,
+      testHash: breakerTestHash,
+      maxTestRegenerations: MAX_REGENERATIONS,
+      tests_regenerated: [],
+      heuristicWarnings: [],
+      finalHeuristicWarnings: [],
+      heuristicRegenerationUsed: false,
+      findings: [],
+      runs: [
+        {
+          round: 1,
+          counted: true,
+          compileOk: true,
+          testsPassed: 2,
+          testsFailed: 0,
+          findingsCount: 0,
+          timeTakenMs: attemptDurationMs,
+          timeTakenSeconds: attemptDurationSeconds,
+          errorText: "",
+          failures: [],
+        },
+      ],
+      message: "Fake E2E run: breaker found no findings.",
+    },
+    events,
+  });
+
+  return {
+    runId,
+    result,
+    status: "passed",
+    message,
+    hardening: "no_findings",
+    heuristicWarnings: [],
+    finalHeuristicWarnings: [],
+    testHash,
+    contractSource,
+    attemptsUsed: 1,
+    totalTimeMs,
+    totalTimeSeconds,
+    model,
+    requestedModel: model,
+    logFile: path.relative(projectRoot, logPath),
+    logPath,
+  };
+}
+
 export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
   const spec = typeof specInput === "string" ? specInput.trim() : "";
   if (!spec) {
@@ -902,6 +1158,10 @@ export async function runFixLoop(specInput, onEvent = () => {}, options = {}) {
   const specCheck = validateSpecText(spec);
   if (!specCheck.ok) {
     throw new Error(specCheck.message);
+  }
+
+  if (fakeRunEnabled()) {
+    return runFakeFixLoop(spec, onEvent, options);
   }
 
   const apiKey = process.env.FIREWORKS_API_KEY;

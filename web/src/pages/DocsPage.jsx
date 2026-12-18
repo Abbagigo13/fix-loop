@@ -21,21 +21,21 @@ const SECTIONS = [
   { id: "faq", label: "FAQ" },
 ];
 
-const CURL_START = `curl -X POST http://localhost:8787/api/runs \\
+const CURL_START = `curl -X POST "$ORIGIN/api/runs" \\
   -H "Content-Type: application/json" \\
   -d '{"spec":"A simple escrow: a buyer deposits ETH for a seller, the buyer can release funds to the seller, and the seller cannot withdraw before release."}'`;
 
-const CURL_DEMO = `curl -X POST http://localhost:8787/api/runs \\
+const CURL_DEMO = `curl -X POST "$ORIGIN/api/runs" \\
   -H "Content-Type: application/json" \\
   -d '{"spec":"A vault where users deposit ETH and can withdraw only their own balance, never more than they deposited, and other users'\\'' funds can never be taken.","demo":"vulnerable-vault"}'`;
 
-const CURL_LIST = `curl http://localhost:8787/api/runs`;
+const CURL_LIST = `curl "$ORIGIN/api/runs"`;
 
-const CURL_RECORD = `curl http://localhost:8787/api/runs/<run-id>`;
+const CURL_RECORD = `curl "$ORIGIN/api/runs/<run-id>"`;
 
-const CURL_REPORT = `curl http://localhost:8787/api/runs/<run-id>/report`;
+const CURL_REPORT = `curl "$ORIGIN/api/runs/<run-id>/report"`;
 
-const CURL_EVENTS = `curl -N http://localhost:8787/api/runs/<run-id>/events`;
+const CURL_EVENTS = `curl -N "$ORIGIN/api/runs/<run-id>/events"`;
 
 const EVENT_TYPES = [
   {
@@ -378,15 +378,15 @@ export default function DocsPage() {
                 <li>
                   Start the backend in one Git Bash terminal:
                   <CodeBlock language="bash" code={`npm run server`} />
-                  <p>It listens on http://localhost:8787.</p>
+                  <p>It listens on port 8787 by default; in production the same server also serves the built web app.</p>
                 </li>
                 <li>
                   Start the frontend in a second Git Bash terminal:
                   <CodeBlock language="bash" code={`npm run web`} />
-                  <p>Vite serves the app on http://localhost:5173.</p>
+                  <p>Vite serves the app on port 5173.</p>
                 </li>
                 <li>
-                  Open <code>http://localhost:5173</code>. The landing page is at <code>/</code>, the
+                  Open the local Vite URL shown in the terminal. The landing page is at <code>/</code>, the
                   dashboard at <code>/app</code>, and these docs at <code>/docs</code>.
                 </li>
               </ol>
@@ -462,9 +462,10 @@ export default function DocsPage() {
 
             <DocsSection id="api-reference" eyebrow="API reference" title="Real endpoints from server/server.js">
               <p>
-                Base URL: same origin in production (Express serves the built web app and API) or{" "}
-                <code>http://localhost:8787</code> in development. CORS allows <code>ALLOWED_ORIGIN</code>{" "}
-                when set; otherwise same-origin and <code>http://localhost:5173</code> for development.
+                Base URL: same origin in production (Express serves the built web app and API) or port
+                8787 in development. The curl examples use an <code>ORIGIN</code> variable; set it to
+                the server origin shown by the server. CORS allows <code>ALLOWED_ORIGIN</code>{" "}
+                when set; otherwise same-origin and the local Vite dev origin on port 5173 for development.
                 JSON bodies are limited to 16 KB. There is no authentication; hosted mode relies on
                 abuse limits and is not attack-proof. The Fireworks key stays on the server. Rate
                 limits apply per IP: 120 requests per minute globally and 10{" "}
@@ -676,7 +677,7 @@ export default function DocsPage() {
                 </li>
                 <li>
                   <code>ALLOWED_ORIGIN</code> configures the cross-origin browser origin; default is
-                  same-origin plus <code>http://localhost:5173</code> for development.{" "}
+                  same-origin plus the local Vite dev origin on port 5173 for development.{" "}
                   <code>PORT</code> and <code>RUNS_DIR</code> are configurable.
                 </li>
               </ul>

@@ -8,14 +8,17 @@
     "test": "hardhat test",
     "server": "node server/server.js",
     "web": "npm --prefix web run dev",
-    "web:build": "npm --prefix web run build"
+    "check:web-source": "node scripts/check-web-source.mjs",
+    "web:build": "npm --prefix web run build",
+    "test:e2e": "node scripts/e2e-click-path.mjs"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox-mocha-ethers": "^4.0.0",
     "chai": "^6.3.0",
     "ethers": "^6.17.0",
     "hardhat": "^3.25.0",
-    "mocha": "^12.0.3"
+    "mocha": "^12.0.3",
+    "playwright": "^1.66.1"
   },
   "dependencies": {
     "cors": "^2.8.6",

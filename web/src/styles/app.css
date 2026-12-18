@@ -240,6 +240,11 @@
   padding: var(--space-6);
 }
 
+.error-boundary-card {
+  max-width: 720px;
+  margin: 48px auto;
+}
+
 .card-header {
   display: flex;
   align-items: flex-start;

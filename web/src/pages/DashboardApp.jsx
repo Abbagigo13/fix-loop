@@ -8,7 +8,16 @@ import HistoryView from "../components/HistoryView.jsx";
 import ReportPage from "./ReportPage.jsx";
 import VerifyPage from "./VerifyPage.jsx";
 import Toasts from "../components/Toasts.jsx";
-import { DEMO_SPEC, EVENT_TYPES, apiGetHealth, apiGetRun, apiGetRuns, apiStartRun } from "../api.js";
+import ErrorBoundary from "../components/ErrorBoundary.jsx";
+import {
+  DEMO_SPEC,
+  EVENT_TYPES,
+  apiEventsUrl,
+  apiGetHealth,
+  apiGetRun,
+  apiGetRuns,
+  apiStartRun,
+} from "../api.js";
 import { eventsFromRecord } from "../utils/runData.js";
 import { usePageMeta } from "../utils/usePageMeta.js";
 
@@ -184,9 +193,7 @@ export default function DashboardApp() {
   useEffect(() => {
     if (!activeRunId || !activeRunRunning) return undefined;
 
-    const source = new EventSource(
-      `${API_BASE}/api/runs/${encodeURIComponent(activeRunId)}/events`
-    );
+    const source = new EventSource(apiEventsUrl(activeRunId));
     let closed = false;
 
     const handleEvent = (eventName) => (message) => {
@@ -412,20 +419,22 @@ export default function DashboardApp() {
                 </div>
 
                 <div className="stack">
-                  <RunView
-                    events={activeRun?.events || []}
-                    running={activeRunRunning}
-                    initialSpec={activeRun?.spec}
-                    initialStartedAt={activeRun?.startedAt}
-                    streamError={activeRun?.streamError}
-                    onRetryStream={() => {
-                      setStreamNonce((value) => value + 1);
-                      setActiveRun((previous) =>
-                        previous ? { ...previous, streamError: "" } : previous
-                      );
-                    }}
-                    onToast={pushToast}
-                  />
+                  <ErrorBoundary scope="dashboard run view">
+                    <RunView
+                      events={activeRun?.events || []}
+                      running={activeRunRunning}
+                      initialSpec={activeRun?.spec}
+                      initialStartedAt={activeRun?.startedAt}
+                      streamError={activeRun?.streamError}
+                      onRetryStream={() => {
+                        setStreamNonce((value) => value + 1);
+                        setActiveRun((previous) =>
+                          previous ? { ...previous, streamError: "" } : previous
+                        );
+                      }}
+                      onToast={pushToast}
+                    />
+                  </ErrorBoundary>
                 </div>
               </div>
             </>
@@ -500,7 +509,9 @@ export default function DashboardApp() {
                       <span className="hash-pill">{savedRun.runId || routeRunId}</span>
                     </div>
                   </header>
-                  <RunView events={savedEvents} running={false} onToast={pushToast} />
+                  <ErrorBoundary scope="saved run view">
+                    <RunView events={savedEvents} running={false} onToast={pushToast} />
+                  </ErrorBoundary>
                 </>
               ) : null}
             </>
