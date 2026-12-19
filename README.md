@@ -2,7 +2,51 @@
 
 **Ship contracts, stress-tested.**
 
-FixLoop is a local, AI-assisted contract hardening workflow. Give it a plain-English spec and it:
+## Judge's guide: explore and test the app
+
+**Fast path (hosted demo)**
+
+1. Open the hosted deployment URL provided with the submission. The landing page explains the workflow.
+2. Go to **Dashboard** (`/app`) and click **Run the vulnerable-vault demo**. No API key or wallet is needed.
+3. Watch the **Run timeline** stream: locked test hash, seed contract, attempt result, breaker pass, findings, and final hardening result.
+4. Click **Open proof report** from the result card. Inspect the hashes, attempts, findings, and final contract source, then copy the `reportHash`.
+5. Go to **Verify** (`/app/verify`) and paste a `reportHash` to read its Arc Testnet receipt without a wallet. You can try the deployed demo receipt:
+   `0x51db37df891871dda4189350e0f0eeea6135f777ef9db00f205c28b2b19ddbb5`
+6. Open **History** (`/app/history`) to explore seeded runs and saved timelines.
+7. Open **Docs** (`/docs`) for architecture, security limits, API reference, and setup details.
+8. To test a custom prompt, enter a plain-English spec on Dashboard and click **Run FixLoop**. Only one run executes at a time; per-IP limits and `RUNS_ENABLED` may return friendly 429/503 messages.
+
+**Run and verify it locally**
+
+Requirements: Node.js 24 recommended, npm, and Git Bash (or macOS/Linux equivalents).
+
+```bash
+npm install
+npm install --prefix web
+cp .env.example .env
+# Add FIREWORKS_API_KEY to .env
+```
+
+- Development: run `npm run server` and `npm run web`, then open the Vite URL printed in the terminal.
+- Single-service production build: run `npm run web:build`, then `NODE_ENV=production node server/server.js` and open the server URL printed in the terminal (default port `8787`).
+- Automated checks:
+
+```bash
+npm test
+npm run web:build
+npm run test:e2e
+```
+
+`npm run test:e2e` uses `FIXLOOP_FAKE_RUN=1` in test mode only (never in production), so it exercises the real click path without spending model credit.
+
+**What to look for**
+
+- **Locked tests:** original tests are generated once, hashed, and re-verified before every compile/test attempt; repairs never edit them.
+- **Breaker pass:** adversarial tests try to break the contract; findings are tracked and fixed.
+- **Proof report:** canonical `reportHash` and hashes let anyone verify the record.
+- **Hosted limits:** the public demo has no login; abuse limits reduce casual misuse. FixLoop is not attack-proof and is not a security audit.
+
+FixLoop is an AI-assisted contract hardening workflow that can run locally or as a hosted single-service app. Give it a plain-English spec and it:
 
 1. Generates a Mocha/Chai test suite once, hashes it, and locks it
 2. Writes or fixes a Solidity contract against those locked tests
